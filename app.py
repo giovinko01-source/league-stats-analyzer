@@ -89,7 +89,11 @@ CLUB_GROUPS = {
     "athletic": {"athletic bilbao", "athletic club", "ath bilbao", "bilbao"},
     "real_sociedad": {"real sociedad", "sociedad"},
     "deportivo": {"dep a coruna", "deportivo la coruna", "la coruna", "coruna"},
-    "espanyol": {"espanyol", "espanol", "rcd espanyol"},
+    "espanyol": {
+        "espanyol", "espanol", "rcd espanyol",
+        "rcd espanyol de barcelona", "espanyol de barcelona",
+    },
+    "betis": {"betis", "real betis", "real betis balompie"},
     "rayo_vallecano": {"rayo vallecano", "vallecano", "rayo"},
     "racing_santander": {"racing sant", "racing santander", "santander", "real racing club"},
     "barcelona": {"barcelona", "barcellona", "fc barcelona"},
@@ -137,6 +141,7 @@ CANONICAL_LABELS = {
     "atletico": "Atletico Madrid",
     "deportivo": "Deportivo La Coruna",
     "espanyol": "Espanyol",
+    "betis": "Real Betis",
     "rayo_vallecano": "Rayo Vallecano",
     "racing_santander": "Racing Santander",
     "paderborn": "SC Paderborn 07",
@@ -284,18 +289,32 @@ def find_team_index(options: list[str], target: str, league: str = "") -> int:
         return 0
     if target in options:
         return options.index(target)
+
+    # 1) Match canonico / club_id
     for i, opt in enumerate(options):
         if teams_match(opt, target, league):
             return i
-    t_toks = {t for t in re.sub(r"^\d+\.?\s+", "", norm_search(target)).split() if len(t) > 2}
-    best_i, best_score = 0, 0.0
+
+    # 2) Token distintivi (escludendo parole generiche o di città condivise)
+    stop_toks = {
+        "fc", "cf", "rcd", "real", "club", "de", "del", "la", "las", "los",
+        "balompie", "barcelona", "madrid",
+    }
+    t_norm = re.sub(r"^\d+\.?\s+", "", norm_search(target))
+    t_toks = {t for t in t_norm.split() if len(t) > 2 and t not in stop_toks}
+
+    best_i, best_score = -1, 0.0
     for i, opt in enumerate(options):
-        o_toks = {t for t in re.sub(r"^\d+\.?\s+", "", norm_search(opt)).split() if len(t) > 2}
+        o_norm = norm_search(opt)
+        o_toks = {t for t in o_norm.split() if len(t) > 2 and t not in stop_toks}
         if t_toks and o_toks:
-            score = len(t_toks & o_toks) / min(len(t_toks), len(o_toks))
-            if score > best_score:
-                best_score, best_i = score, i
-    return best_i if best_score >= 0.6 else 0
+            inter = len(t_toks & o_toks)
+            if inter:
+                score = inter / min(len(t_toks), len(o_toks))
+                if score > best_score:
+                    best_score, best_i = score, i
+
+    return best_i if best_i != -1 and best_score >= 0.6 else 0
 
 def unique_league_teams(df: pd.DataFrame, league: str) -> list[str]:
     if df.empty or "team" not in df.columns:
