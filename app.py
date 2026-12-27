@@ -363,18 +363,31 @@ def norm_teams_tbl(df: pd.DataFrame, league: str, is_opp: bool = False) -> pd.Da
             pass
     return out[out["team"] != ""].reset_index(drop=True)
 
+def dedupe_teams_df(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty or "team" not in df.columns:
+        return df
+    w = df.copy()
+    w["_cid"] = w["team"].astype(str).apply(lambda t: club_id(t) or norm_search(t))
+    w["_lg"] = w["league"].astype(str).apply(normalize_league_name) if "league" in w.columns else "Altro"
+    w["_mp"] = clean_num(w["matches"]) if "matches" in w.columns else 0.0
+    w["_src_rank"] = w["fonte"].map({"API + CSV": 3, "CSV": 2, "API": 1}).fillna(0) if "fonte" in w.columns else 0
+    w = w.sort_values(["_mp", "_src_rank"], ascending=False).drop_duplicates(subset=["_cid", "_lg"], keep="first")
+    return w.drop(columns=["_cid", "_lg", "_mp", "_src_rank"], errors="ignore").reset_index(drop=True)
+
 @st.cache_data(show_spinner=False)
 def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty or "team" not in df.columns:
         return df
     w = norm_league(df)
+    w["_cid"] = w["team"].astype(str).apply(lambda t: club_id(t) or norm_search(t))
+    w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
     num_cols = [c for c in ["matches","W","D","L","Pts","GD","gf","ga","xg","xga","shots","shots_conceded","sot","fouls_committed","fouls_suffered","corners","corners_conceded","yellow_cards","assists","raw_SoT%","raw_SoT/90","raw_G/SoT"] if c in w.columns]
     for c in num_cols:
         w[c] = clean_num(w[c])
     def comb(g):
-        r = {}
+        r = {"team": g["team"].iloc[0], "league": g["_lg"].iloc[0]}
         for c in g.columns:
-            if c in ("team", "league"): continue
+            if c in ("team", "league", "_cid", "_lg"): continue
             vals = g[c].dropna()
             if c in num_cols:
                 nz = vals[vals != 0]
@@ -383,7 +396,8 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
                 ne = [v for v in vals if str(v).strip() not in ("", "nan", "None")]
                 r[c] = ne[0] if ne else None
         return pd.Series(r)
-    return w.groupby(["team", "league"], as_index=False).apply(comb, include_groups=False).reset_index(drop=True)
+    out = w.groupby(["_cid", "_lg"], as_index=False).apply(comb, include_groups=False).reset_index(drop=True)
+    return dedupe_teams_df(out.drop(columns=["_cid", "_lg"], errors="ignore"))
 
 @st.cache_data(show_spinner=False)
 def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.DataFrame:
@@ -392,49 +406,68 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.Da
     if a.empty and c.empty:
         return pd.DataFrame()
     if a.empty:
-        return merge_teams_cached(c)
+        return dedupe_teams_df(merge_teams_cached(c))
     if c.empty:
-        return merge_teams_cached(a)
+        return dedupe_teams_df(merge_teams_cached(a))
 
     num_cols = [col for col in ["matches","W","D","L","Pts","GD","gf","ga","xg","xga","shots","shots_conceded","sot","fouls_committed","fouls_suffered","corners","corners_conceded","yellow_cards","assists","raw_SoT%","raw_SoT/90","raw_G/SoT"] if col in set(a.columns) | set(c.columns)]
-    for df_x in (a, c):
-        df_x["_cid"] = df_x["team"].astype(str).apply(club_id)
+
+    def _index_df(df_x: pd.DataFrame) -> dict[tuple[str, str], dict]:
+        w = df_x.copy()
+        w["_cid"] = w["team"].astype(str).apply(lambda t: club_id(t) or norm_search(t))
+        w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
         for col in num_cols:
-            if col in df_x.columns:
-                df_x[col] = clean_num(df_x[col])
+            if col in w.columns:
+                w[col] = clean_num(w[col])
+        out_map: dict[tuple[str, str], dict] = {}
+        for _, r in w.iterrows():
+            rd = r.to_dict()
+            key = (rd["_cid"], rd["_lg"])
+            if key not in out_map:
+                out_map[key] = rd
+            else:
+                prev = out_map[key]
+                if to_float(rd.get("matches"), 0.0) >= to_float(prev.get("matches"), 0.0):
+                    merged = dict(prev)
+                    for k, v in rd.items():
+                        if k in num_cols:
+                            if to_float(v, 0.0) != 0.0 or to_float(merged.get(k), 0.0) == 0.0:
+                                merged[k] = v
+                        elif str(v or "").strip() not in ("", "nan", "None"):
+                            merged[k] = v
+                    out_map[key] = merged
+        return out_map
 
-    c_map = {(r["_cid"] or norm_search(r["team"]), normalize_league_name(r["league"])): r.to_dict() for _, r in c.iterrows()}
-    merged_rows, seen_keys = [], set()
+    a_map = _index_df(a)
+    c_map = _index_df(c)
+    all_keys = list(dict.fromkeys(list(a_map.keys()) + list(c_map.keys())))
 
-    for _, ar in a.iterrows():
-        ad = ar.to_dict()
-        key = (ad["_cid"] or norm_search(ad["team"]), normalize_league_name(ad["league"]))
-        seen_keys.add(key)
-        cd = c_map.get(key, {})
-        row = dict(ad)
-        row["fonte"] = "API + CSV" if cd else "API"
-        for k, v in cd.items():
-            if k in ("_cid", "league", "team"):
-                continue
-            if k in num_cols:
-                cv, av = to_float(v, 0.0), to_float(row.get(k), 0.0)
-                if cv != 0.0:
-                    row[k] = cv
-                elif k not in row:
-                    row[k] = av
-            elif str(v or "").strip() not in ("", "nan", "None"):
-                row[k] = v
+    merged_rows = []
+    for key in all_keys:
+        ad = a_map.get(key)
+        cd = c_map.get(key)
+        if ad and cd:
+            row = dict(ad)
+            row["fonte"] = "API + CSV"
+            for k, v in cd.items():
+                if k in ("_cid", "_lg", "league", "team"):
+                    continue
+                if k in num_cols:
+                    if to_float(v, 0.0) != 0.0:
+                        row[k] = v
+                elif str(v or "").strip() not in ("", "nan", "None"):
+                    row[k] = v
+        elif ad:
+            row = dict(ad)
+            row["fonte"] = "API"
+        else:
+            row = dict(cd)
+            row["fonte"] = "CSV"
         merged_rows.append(row)
 
-    for key, cd in c_map.items():
-        if key in seen_keys:
-            continue
-        row = dict(cd)
-        row["fonte"] = "CSV"
-        merged_rows.append(row)
-
-    out = pd.DataFrame(merged_rows).drop(columns=["_cid"], errors="ignore")
-    return out.loc[:, ~out.columns.duplicated(keep="last")].reset_index(drop=True)
+    out = pd.DataFrame(merged_rows).drop(columns=["_cid", "_lg"], errors="ignore")
+    out = out.loc[:, ~out.columns.duplicated(keep="last")].reset_index(drop=True)
+    return dedupe_teams_df(out)
 
 def find_team_row(df: pd.DataFrame, name: str) -> dict:
     if df.empty or "team" not in df.columns:
@@ -735,6 +768,16 @@ with st.sidebar:
         with st.expander("Esito API", expanded=False):
             for k, v in st.session_state["last_api_res"].items():
                 st.caption(f"**{k}:** {v}")
+    if st.button("🧹 Deduplica DB", use_container_width=True):
+        for tbl, src in (
+            ("teams_stats", teams_df),
+            ("custom_teams", t_cst),
+            ("teams_vs_stats", teams_vs_df),
+            ("custom_teams_vs", t_vs_cst),
+        ):
+            if not src.empty:
+                safe_save(dedupe_teams_df(src), tbl)
+        bump_db(); st.rerun()
     if st.button("🧹 VACUUM DB", use_container_width=True):
         vacuum_database(); bump_db(); st.rerun()
     lg_sel = st.selectbox("Campionato file", ["Auto / Dal file"] + CORE_LEAGUES)
@@ -882,7 +925,7 @@ with tab1:
 with tab2:
     lg_c = st.selectbox("Campionato", leagues, key="t2_lg")
     sub_c1, sub_c2 = st.tabs(["Squadre (API + CSV)", "Avversari (vs)"])
-    vt = avail_t[avail_t["league"].apply(lambda x: normalize_league_name(x) == lg_c)] if not avail_t.empty else pd.DataFrame()
+    vt = dedupe_teams_df(avail_t[avail_t["league"].apply(lambda x: normalize_league_name(x) == lg_c)]) if not avail_t.empty else pd.DataFrame()
     if not vt.empty:
         cols_t = [c for c in (["team", "fonte"] + TEAM_COLS[1:]) if c in vt.columns]
         sort_t = [c for c in ("Pts", "GD", "gf") if c in vt.columns]
@@ -890,7 +933,7 @@ with tab2:
         sub_c1.dataframe(vt_show[cols_t], hide_index=True, use_container_width=True)
     else:
         sub_c1.info("Nessun dato squadra disponibile per questo campionato.")
-    vv = eff_vs[eff_vs["league"].apply(lambda x: normalize_league_name(x) == lg_c)] if not eff_vs.empty else pd.DataFrame()
+    vv = dedupe_teams_df(eff_vs[eff_vs["league"].apply(lambda x: normalize_league_name(x) == lg_c)]) if not eff_vs.empty else pd.DataFrame()
     if not vv.empty:
         cols_v = [c for c in (["team", "fonte"] + VS_COLS[1:]) if c in vv.columns]
         sub_c2.dataframe(vv[cols_v], hide_index=True, use_container_width=True)
