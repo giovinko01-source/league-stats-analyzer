@@ -634,7 +634,8 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     base = base or {}
     hc, ac = find_team_row(t_cst, home), find_team_row(t_cst, away)
     hvs, avs = find_team_row(t_vs, home), find_team_row(t_vs, away)
-    api_h, api_a = to_float(base.get("exp_home"), 1.35), to_float(base.get("exp_away"), 1.05)
+    api_h = min(max(to_float(base.get("exp_home"), 1.35), 0.35), 2.35)
+    api_a = min(max(to_float(base.get("exp_away"), 1.05), 0.30), 2.05)
     h_mp = max(to_float(hc.get("matches"), 0.0), 1.0)
     a_mp = max(to_float(ac.get("matches"), 0.0), 1.0)
     mult = ref_multipliers(home, away, ref_name, ref_df, fix_df)
@@ -642,18 +643,26 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     def att(r, mp, fb):
         if not r: return fb
         gf = to_float(r.get("gf"), 0.0) or to_float(r.get("xg"), 0.0) or fb * mp
-        return max(0.4, min(2.8, gf / mp))
+        val = gf / mp if gf > mp * 0.35 else gf
+        return max(0.45, min(2.35, val))
 
     def defs(r, vs, mp, fb):
         if vs and (to_float(vs.get("ga"), 0.0) or to_float(vs.get("gf"), 0.0)) > 0:
-            return max(0.4, min(2.8, (to_float(vs.get("ga"), 0.0) or to_float(vs.get("gf"), 0.0)) / max(to_float(vs.get("matches"), mp), 1.0)))
-        return max(0.4, min(2.8, to_float(r.get("ga"), fb * mp) / mp)) if r else fb
+            vmp = max(to_float(vs.get("matches"), mp), 1.0)
+            raw_d = to_float(vs.get("ga"), 0.0) or to_float(vs.get("gf"), 0.0)
+            val = raw_d / vmp if raw_d > vmp * 0.35 else raw_d
+            return max(0.45, min(2.35, val))
+        if r:
+            raw_ga = to_float(r.get("ga"), fb * mp)
+            val = raw_ga / mp if raw_ga > mp * 0.35 else raw_ga
+            return max(0.45, min(2.35, val))
+        return fb
 
-    csv_h = max(0.35, min(3.2, att(hc, h_mp, api_h) * mult["h_fat"] * 0.55 + defs(ac, avs, a_mp, api_h) * 0.45))
-    csv_a = max(0.30, min(3.0, att(ac, a_mp, api_a) * mult["a_fat"] * 0.55 + defs(hc, hvs, h_mp, api_a) * 0.45))
-    w_csv = 0.35 if (hc or ac or hvs or avs) else 0.0
-    exp_h = round(max(0.35, min(3.2, (1 - w_csv) * api_h + w_csv * csv_h)), 2)
-    exp_a = round(max(0.25, min(2.8, (1 - w_csv) * api_a + w_csv * csv_a)), 2)
+    csv_h = max(0.40, min(2.55, att(hc, h_mp, api_h) * mult["h_fat"] * 0.55 + defs(ac, avs, a_mp, api_h) * 0.45))
+    csv_a = max(0.35, min(2.30, att(ac, a_mp, api_a) * mult["a_fat"] * 0.55 + defs(hc, hvs, h_mp, api_a) * 0.45))
+    w_csv = 0.55 if (hc or ac or hvs or avs) else 0.0
+    exp_h = round(max(0.40, min(2.65, (1 - w_csv) * api_h + w_csv * csv_h)), 2)
+    exp_a = round(max(0.35, min(2.35, (1 - w_csv) * api_a + w_csv * csv_a)), 2)
 
     p1 = px = p2 = o25 = btts = 0.0
     scores = []
@@ -676,12 +685,13 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
         raw = p_metric(r, ("shots", "sh"))
         if raw <= 0:
             return default_pg
-        pg = raw / mp
-        if 5.0 <= pg <= 24.0:
-            return round(pg, 1)
-        if 5.0 <= raw <= 24.0:
-            return round(raw, 1)
-        return default_pg
+        if 6.0 <= raw <= 22.0 and mp >= 5.0:
+            pg = raw
+        else:
+            pg = raw / mp
+        if pg < 5.0 or pg > 24.0:
+            return default_pg
+        return round(0.65 * pg + 0.35 * default_pg, 1)
 
     h_sh = team_shots_pg(hc, h_mp, 12.2)
     a_sh = team_shots_pg(ac, a_mp, 10.8)
