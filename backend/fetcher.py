@@ -69,7 +69,7 @@ def fetch_with_fallback(endpoint_apifb: str, params_apifb: dict, endpoint_fd: st
                 data = resp.json()
                 if not data.get("errors") and data.get("response"):
                     return "api_football", data
-                errors.append(f"API-Football vuota/errori: {data.get('errors')}")
+                errors.append(f"API-Football: {data.get('errors')}")
             else:
                 errors.append(f"API-Football HTTP {resp.status_code}")
         except requests.RequestException as exc:
@@ -216,22 +216,12 @@ def build_teams_from_fixtures(fixtures_df: pd.DataFrame, league_name: str) -> pd
             continue
         hg, ag = float(r["home_goals"]), float(r["away_goals"])
         hs, as_ = _ensure(h), _ensure(a)
-        hs["matches"] += 1
-        as_["matches"] += 1
-        hs["gf"] += hg
-        hs["ga"] += ag
-        hs["home_gf"] += hg
-        hs["home_ga"] += ag
-        as_["gf"] += ag
-        as_["ga"] += hg
-        as_["away_gf"] += ag
-        as_["away_ga"] += hg
-        if hg > ag:
-            hs["W"] += 1; hs["Pts"] += 3; as_["L"] += 1
-        elif hg < ag:
-            as_["W"] += 1; as_["Pts"] += 3; hs["L"] += 1
-        else:
-            hs["D"] += 1; as_["D"] += 1; hs["Pts"] += 1; as_["Pts"] += 1
+        hs["matches"] += 1; as_["matches"] += 1
+        hs["gf"] += hg; hs["ga"] += ag; hs["home_gf"] += hg; hs["home_ga"] += ag
+        as_["gf"] += ag; as_["ga"] += hg; as_["away_gf"] += ag; as_["away_ga"] += hg
+        if hg > ag: hs["W"] += 1; hs["Pts"] += 3; as_["L"] += 1
+        elif hg < ag: as_["W"] += 1; as_["Pts"] += 3; hs["L"] += 1
+        else: hs["D"] += 1; as_["D"] += 1; hs["Pts"] += 1; as_["Pts"] += 1
 
     rows = []
     for d in stats.values():
@@ -276,8 +266,6 @@ def update_all_data(season: int = 2026, sleep_seconds: float = 1.5):
                 fixtures_by_league[league_name] = df_fix
                 fix_ok = True
                 results[league_name] = f"OK ({provider}, {len(df_fix)} match)"
-            else:
-                results[league_name] = f"Vuoto ({provider})"
         except Exception as exc:
             results[league_name] = f"ERRORE match: {exc}"
 
