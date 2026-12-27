@@ -4,7 +4,7 @@ import pandas as pd
 ALIAS_MAP = {
     "mp": ["mp", "tempo di riproduzione__mp"],
     "min": ["min", "tempo di riproduzione__min"],
-    "90s": ["anni '90", "anni90", "tempo di riproduzione__anni90"],
+    "90s": ["anni '90", "anni90", "tempo di riproduzione__anni90", "90s"],
     "gls": ["prestazioni__gls", "standard__gls", "gls"],
     "ast": ["prestazioni__ast", "ast"],
     "pk": ["prestazioni__pk", "standard__pk", "pk"],
