@@ -55,28 +55,140 @@ REF_KEYS = {
 }
 
 CLUB_GROUPS = {
+    # Serie A
     "inter": {"inter", "inter milan", "internazionale", "fc internazionale milano", "fc inter milano", "internazionale milano"},
-    "milan": {"milan", "ac milan"},
+    "milan": {"milan", "ac milan", "milano"},
+    "juventus": {"juventus", "juve", "juventus fc"},
+    "napoli": {"napoli", "ssc napoli"},
+    "roma": {"roma", "as roma"},
+    "lazio": {"lazio", "ss lazio"},
+    "atalanta": {"atalanta", "atalanta bergamo", "atalanta bc"},
+    "fiorentina": {"fiorentina", "acf fiorentina"},
+    "bologna": {"bologna", "bologna fc"},
+    "torino": {"torino", "torino fc"},
+    "verona": {"verona", "hellas verona"},
+    "como": {"como", "como 1907", "come"},
+    "genoa": {"genoa", "genoa cfc"},
+    "cagliari": {"cagliari", "cagliari calcio"},
+    "parma": {"parma", "parma calcio"},
+    "udinese": {"udinese", "udinese calcio"},
+    "empoli": {"empoli", "empoli fc"},
+    "lecce": {"lecce", "us lecce"},
+    "monza": {"monza", "ac monza"},
+    "venezia": {"venezia", "venezia fc"},
+    # Premier League
+    "arsenal": {"arsenal", "arsenal fc"},
     "man_city": {"manchester city", "man city", "manchester city fc"},
     "man_utd": {"manchester united", "man utd", "manchester utd", "manchester united fc"},
+    "liverpool": {"liverpool", "liverpool fc"},
+    "chelsea": {"chelsea", "chelsea fc"},
     "newcastle": {"newcastle", "newcastle united", "newcastle united fc"},
     "tottenham": {"tottenham", "tottenham hotspur", "spurs"},
+    "aston_villa": {"aston villa", "villa"},
     "wolves": {"wolves", "wolverhampton", "wolverhampton wanderers"},
     "brighton": {"brighton", "brighton and hove albion", "brighton & hove albion"},
     "west_ham": {"west ham", "west ham united"},
-    "atletico": {"atletico madrid", "atlético madrid"},
-    "athletic": {"athletic bilbao", "athletic club"},
+    "nottingham": {"nottingham", "nottingham forest", "nottingham forest fc"},
+    "everton": {"everton", "everton fc"},
+    "fulham": {"fulham", "fulham fc"},
+    "brentford": {"brentford", "brentford fc"},
+    "crystal_palace": {"crystal palace", "palace"},
+    "bournemouth": {"bournemouth", "afc bournemouth"},
+    "leicester": {"leicester", "leicester city"},
+    "ipswich": {"ipswich", "ipswich town"},
+    "southampton": {"southampton", "southampton fc"},
+    # La Liga
+    "real_madrid": {"real madrid", "madrid"},
+    "barcelona": {"barcelona", "fc barcelona", "barca", "barça"},
+    "atletico": {"atletico madrid", "atlético madrid", "atletico"},
+    "athletic": {"athletic bilbao", "athletic club", "bilbao"},
     "real_sociedad": {"real sociedad", "sociedad"},
+    "real_betis": {"real betis", "betis"},
+    "villarreal": {"villarreal", "villarreal cf"},
+    "sevilla": {"sevilla", "sevilla fc"},
+    "valencia": {"valencia", "valencia cf"},
+    "girona": {"girona", "girona fc"},
+    "osasuna": {"osasuna", "ca osasuna"},
+    "celta_vigo": {"celta vigo", "celta", "rc celta"},
+    "mallorca": {"mallorca", "rcd mallorca"},
+    "getafe": {"getafe", "getafe cf"},
+    "alaves": {"alaves", "deportivo alaves"},
+    "las_palmas": {"las palmas", "ud las palmas"},
+    "rayo_vallecano": {"rayo vallecano", "rayo"},
+    "espanyol": {"espanyol", "rcd espanyol"},
+    # Bundesliga
+    "bayern": {"bayern", "bayern munich", "bayern munchen", "fc bayern munchen", "bayern monaco"},
+    "leverkusen": {"leverkusen", "bayer leverkusen"},
+    "dortmund": {"dortmund", "borussia dortmund", "bvb"},
+    "rb_leipzig": {"rb leipzig", "leipzig", "rasenballsport leipzig", "rb lipsia", "lipsia"},
+    "stuttgart": {"stuttgart", "vfb stuttgart", "stoccarda"},
+    "frankfurt": {"frankfurt", "eintracht frankfurt"},
+    "freiburg": {"freiburg", "sc freiburg"},
+    "hoffenheim": {"hoffenheim", "tsg hoffenheim"},
+    "wolfsburg": {"wolfsburg", "vfl wolfsburg"},
+    "mainz": {"mainz", "mainz 05", "1 fsv mainz 05"},
+    "augsburg": {"augsburg", "fc augsburg", "augusta"},
+    "werder_bremen": {"werder bremen", "bremen", "sv werder bremen", "werder brema"},
+    "monchengladbach": {"monchengladbach", "borussia monchengladbach", "gladbach"},
+    "union_berlin": {"union berlin", "1 fc union berlin"},
+    "bochum": {"bochum", "vfl bochum"},
+    "heidenheim": {"heidenheim", "1 fc heidenheim"},
+    "holstein_kiel": {"holstein kiel", "kiel"},
+    "st_pauli": {"st pauli", "fc st pauli"},
+    "schalke": {"schalke", "schalke 04", "fc schalke 04"},
+    "paderborn": {"paderborn", "sc paderborn", "sc paderborn 07"},
+    # Ligue 1
+    "psg": {"psg", "paris saint germain", "paris saint-germain", "paris sg"},
+    "marseille": {"marseille", "olympique de marseille", "marsiglia"},
+    "lyon": {"lyon", "olympique lyonnais", "lione"},
+    "monaco": {"monaco", "as monaco"},
+    "lille": {"lille", "losc lille"},
+    "nice": {"nice", "ogc nice", "nizza"},
+    "lens": {"lens", "rc lens"},
+    "rennes": {"rennes", "stade rennais"},
+    "brest": {"brest", "stade brestois"},
+    "strasbourg": {"strasbourg", "rc strasbourg"},
+    "reims": {"reims", "stade de reims"},
+    "toulouse": {"toulouse", "toulouse fc"},
+    "nantes": {"nantes", "fc nantes"},
+    "montpellier": {"montpellier", "montpellier hsc"},
+    "auxerre": {"auxerre", "aj auxerre"},
+    "angers": {"angers", "angers sco"},
+    "le_havre": {"le havre", "le havre ac"},
+    "saint_etienne": {"saint etienne", "as saint etienne"},
+    # Eredivisie
     "psv": {"psv", "psv eindhoven"},
     "ajax": {"ajax", "ajax amsterdam"},
     "feyenoord": {"feyenoord", "feyenoord rotterdam"},
-    "psg": {"psg", "paris saint germain", "paris saint-germain"},
-    "lyon": {"lyon", "olympique lyonnais"},
-    "marseille": {"marseille", "olympique de marseille"},
-    "leverkusen": {"leverkusen", "bayer leverkusen"},
-    "bayern": {"bayern", "bayern munich", "bayern munchen", "fc bayern munchen"},
-    "verona": {"verona", "hellas verona"},
-    "nottingham": {"nottingham", "nottingham forest", "nottingham forest fc"},
+    "az": {"az", "az alkmaar", "alkmaar"},
+    "twente": {"twente", "fc twente"},
+    "utrecht": {"utrecht", "fc utrecht"},
+}
+
+CANONICAL_LABELS = {
+    "inter": "Inter", "milan": "AC Milan", "juventus": "Juventus", "napoli": "Napoli", "roma": "AS Roma",
+    "lazio": "Lazio", "atalanta": "Atalanta", "fiorentina": "Fiorentina", "bologna": "Bologna", "torino": "Torino",
+    "verona": "Hellas Verona", "como": "Como", "genoa": "Genoa", "cagliari": "Cagliari", "parma": "Parma",
+    "udinese": "Udinese", "empoli": "Empoli", "lecce": "Lecce", "monza": "Monza", "venezia": "Venezia",
+    "arsenal": "Arsenal", "man_city": "Manchester City", "man_utd": "Manchester United", "liverpool": "Liverpool",
+    "chelsea": "Chelsea", "newcastle": "Newcastle United", "tottenham": "Tottenham Hotspur", "aston_villa": "Aston Villa",
+    "wolves": "Wolverhampton Wanderers", "brighton": "Brighton", "west_ham": "West Ham United", "nottingham": "Nottingham Forest",
+    "everton": "Everton", "fulham": "Fulham", "brentford": "Brentford", "crystal_palace": "Crystal Palace",
+    "bournemouth": "Bournemouth", "leicester": "Leicester City", "ipswich": "Ipswich Town", "southampton": "Southampton",
+    "real_madrid": "Real Madrid", "barcelona": "Barcelona", "atletico": "Atletico Madrid", "athletic": "Athletic Club",
+    "real_sociedad": "Real Sociedad", "real_betis": "Real Betis", "villarreal": "Villarreal", "sevilla": "Sevilla",
+    "valencia": "Valencia", "girona": "Girona", "osasuna": "Osasuna", "celta_vigo": "Celta Vigo", "mallorca": "Mallorca",
+    "getafe": "Getafe", "alaves": "Alaves", "las_palmas": "Las Palmas", "rayo_vallecano": "Rayo Vallecano", "espanyol": "Espanyol",
+    "bayern": "Bayern Munich", "leverkusen": "Bayer Leverkusen", "dortmund": "Borussia Dortmund", "rb_leipzig": "RB Leipzig",
+    "stuttgart": "VfB Stuttgart", "frankfurt": "Eintracht Frankfurt", "freiburg": "SC Freiburg", "hoffenheim": "Hoffenheim",
+    "wolfsburg": "Wolfsburg", "mainz": "Mainz 05", "augsburg": "FC Augsburg", "werder_bremen": "Werder Bremen",
+    "monchengladbach": "Monchengladbach", "union_berlin": "Union Berlin", "bochum": "Bochum", "heidenheim": "Heidenheim",
+    "holstein_kiel": "Holstein Kiel", "st_pauli": "St. Pauli", "schalke": "Schalke 04", "paderborn": "SC Paderborn 07",
+    "psg": "PSG", "marseille": "Marseille", "lyon": "Lyon", "monaco": "Monaco", "lille": "Lille", "nice": "Nice",
+    "lens": "Lens", "rennes": "Rennes", "brest": "Brest", "strasbourg": "Strasbourg", "reims": "Reims", "toulouse": "Toulouse",
+    "nantes": "Nantes", "montpellier": "Montpellier", "auxerre": "Auxerre", "angers": "Angers", "le_havre": "Le Havre",
+    "saint_etienne": "Saint-Etienne",
+    "psv": "PSV Eindhoven", "ajax": "Ajax", "feyenoord": "Feyenoord", "az": "AZ Alkmaar", "twente": "Twente", "utrecht": "Utrecht",
 }
 
 st.session_state.setdefault("db_tick", 0)
@@ -125,7 +237,7 @@ def norm_league(df: pd.DataFrame, fallback: str = "Altro") -> pd.DataFrame:
     out = df.loc[:, ~df.columns.duplicated(keep="last")].copy()
     if "league" not in out.columns:
         out["league"] = fallback
-    out["league"] = out["league"].fillna("").astype(str).str.strip().replace({"": fallback, "None": fallback, "nan": fallback})
+    out["league"] = out["league"].fillna("").astype(str).str.strip().apply(lambda x: normalize_league_name(x, fallback))
     return out.reset_index(drop=True)
 
 def upsert_league(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
@@ -135,8 +247,8 @@ def upsert_league(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
     if old.empty:
         return n
     o = norm_league(old)
-    rep = {normalize_league_name(x) for x in n["league"].unique()}
-    keep_mask = ~o["league"].apply(lambda x: normalize_league_name(x) in rep)
+    rep = set(n["league"].unique())
+    keep_mask = ~o["league"].isin(rep)
     return pd.concat([o[keep_mask], n], ignore_index=True).reset_index(drop=True)
 
 def strip_acc(s: str) -> str:
@@ -148,12 +260,12 @@ def norm_search(txt: str) -> str:
 def club_id(raw: str) -> str:
     s = strip_acc(normalize_fbref_team_name(raw, strip_vs=True).lower()).strip()
     s = re.sub(r"^(eng|es|de|fr|it|pt|nl|be|tr|gr|sk|hr|at|ch|dk|se|no|pl|cz|ro|bg|rs|ua|ru)\s+", "", s)
-    s_clean = re.sub(r"\b(fc|cf|sc|ac|as|ss|us|rc|cd|sd|ud|sv|ssc|afc|bfc|calcio)\b", " ", s)
+    s_clean = re.sub(r"\b(fc|cf|sc|ac|as|ss|us|rc|cd|sd|ud|sv|ssc|afc|bfc|calcio|sporting)\b", " ", s)
     s_clean = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9'\s&]", " ", s_clean)).strip()
 
     if "internazionale" in s or re.fullmatch(r"(fc\s+)?inter(\s+milan|\s+milano)?", s_clean):
         return "inter"
-    if re.fullmatch(r"(ac\s+)?milan", s_clean):
+    if re.fullmatch(r"(ac\s+)?milan(o)?", s_clean):
         return "milan"
     if "city" in s_clean and ("man" in s_clean or "manchester" in s_clean):
         return "man_city"
@@ -168,6 +280,12 @@ def club_id(raw: str) -> str:
     toks = set(s_clean.split())
     return " ".join(sorted(toks)) if toks else ""
 
+def canonical_team_display(raw: str) -> str:
+    cid = club_id(raw)
+    if cid in CANONICAL_LABELS:
+        return CANONICAL_LABELS[cid]
+    return normalize_fbref_team_name(raw, strip_vs=True).strip()
+
 def teams_match(a: str, b: str) -> bool:
     ca, cb = club_id(a), club_id(b)
     return bool(ca and cb and ca == cb)
@@ -181,6 +299,24 @@ def find_team_index(options: list[str], target: str) -> int:
         if teams_match(opt, target):
             return i
     return 0
+
+def unique_league_teams(df: pd.DataFrame, league: str) -> list[str]:
+    if df.empty or "team" not in df.columns:
+        return []
+    target_lg = normalize_league_name(league)
+    sub = df[df["league"].apply(lambda x: normalize_league_name(x) == target_lg)]
+    by_id: dict[str, str] = {}
+    for raw_t in sub["team"].dropna().astype(str):
+        t = raw_t.strip()
+        if not t:
+            continue
+        key = club_id(t) or norm_search(t)
+        cand = canonical_team_display(t)
+        if key not in by_id:
+            by_id[key] = cand
+        elif len(cand) > len(by_id[key]) and not cand.lower().startswith("augusta"):
+            by_id[key] = cand
+    return sorted(set(by_id.values()))
 
 def to_float(v, default: float = 0.0) -> float:
     if v is None or (isinstance(v, float) and math.isnan(v)):
@@ -325,7 +461,7 @@ def transform_fd(raw: pd.DataFrame, league: str):
         sh = float(hs[hm].sum() + as_[am].sum())
         sot = float(hst[hm].sum() + ast[am].sum())
         rows.append({
-            "team": t, "league": league, "matches": mp, "W": w_cnt, "D": d_cnt, "L": l_cnt, "Pts": w_cnt * 3 + d_cnt,
+            "team": canonical_team_display(t), "league": league, "matches": mp, "W": w_cnt, "D": d_cnt, "L": l_cnt, "Pts": w_cnt * 3 + d_cnt,
             "gf": gf, "ga": ga, "GD": gf - ga, "xg": float(hxg[hm].sum() + axg[am].sum()), "xga": float(axg[hm].sum() + hxg[am].sum()),
             "shots": sh, "shots_conceded": float(as_[hm].sum() + hs[am].sum()), "sot": sot,
             "fouls_committed": float(hf[hm].sum() + af[am].sum()), "fouls_suffered": float(af[hm].sum() + hf[am].sum()),
@@ -343,8 +479,8 @@ def norm_teams_tbl(df: pd.DataFrame, league: str, is_opp: bool = False) -> pd.Da
     if not tc:
         return pd.DataFrame()
     out = pd.DataFrame({
-        "team": df[tc].apply(lambda v: normalize_fbref_team_name(v, strip_vs=is_opp)),
-        "league": league,
+        "team": df[tc].apply(lambda v: canonical_team_display(normalize_fbref_team_name(v, strip_vs=is_opp))),
+        "league": normalize_league_name(league),
     })
     mapping = {
         "matches": ("mp", "pg", "partite", "matches"), "W": ("w", "v"), "D": ("d", "p"), "L": ("l", "s"),
@@ -374,12 +510,14 @@ def norm_teams_tbl(df: pd.DataFrame, league: str, is_opp: bool = False) -> pd.Da
 def dedupe_teams_df(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty or "team" not in df.columns:
         return df
-    w = df.copy()
+    w = norm_league(df)
     w["_cid"] = w["team"].astype(str).apply(lambda t: club_id(t) or norm_search(t))
-    w["_lg"] = w["league"].astype(str).apply(normalize_league_name) if "league" in w.columns else "Altro"
+    w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
     w["_mp"] = clean_num(w["matches"]) if "matches" in w.columns else 0.0
     w["_src_rank"] = w["fonte"].map({"API + CSV": 3, "CSV": 2, "API": 1}).fillna(0) if "fonte" in w.columns else 0
     w = w.sort_values(["_mp", "_src_rank"], ascending=False).drop_duplicates(subset=["_cid", "_lg"], keep="first")
+    w["team"] = w["team"].astype(str).apply(canonical_team_display)
+    w["league"] = w["_lg"]
     return w.drop(columns=["_cid", "_lg", "_mp", "_src_rank"], errors="ignore").reset_index(drop=True)
 
 def merge_players_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -432,7 +570,7 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
 
     rows = []
     for (_, lg_val), g in w.groupby(["_cid", "_lg"], sort=False):
-        team_vals = [str(v).strip() for v in g["team"].dropna() if str(v).strip() not in ("", "nan", "None")]
+        team_vals = [canonical_team_display(v) for v in g["team"].dropna() if str(v).strip() not in ("", "nan", "None")]
         r = {"team": team_vals[0] if team_vals else "", "league": lg_val}
         for c in g.columns:
             if c in ("team", "league", "_cid", "_lg"):
@@ -512,6 +650,8 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.Da
         else:
             row = dict(cd)
             row["fonte"] = "CSV"
+        row["team"] = canonical_team_display(row.get("team", ""))
+        row["league"] = normalize_league_name(row.get("league", "Altro"))
         merged_rows.append(row)
 
     out = pd.DataFrame(merged_rows).drop(columns=["_cid", "_lg"], errors="ignore")
@@ -917,7 +1057,7 @@ with st.sidebar:
             ("custom_teams_vs", t_vs_cst),
         ):
             if not src.empty:
-                safe_save(dedupe_teams_df(src), tbl)
+                safe_save(merge_teams_cached(src), tbl)
         if not p_cst.empty:
             safe_save(merge_players_df(p_cst), "custom_players")
         bump_db(); st.rerun()
@@ -970,7 +1110,7 @@ tab1, tab2, tab3, tab4 = st.tabs(["⚔️ Incrocio", "📊 Classifiche", "🏃 G
 
 with tab1:
     lg = st.selectbox("Campionato", leagues, key="t1_lg")
-    t_list = sorted(avail_t[avail_t["league"].apply(lambda x: normalize_league_name(x) == lg)]["team"].dropna().unique()) if not avail_t.empty else []
+    t_list = unique_league_teams(avail_t, lg)
     if len(t_list) < 2:
         st.info(f"Carica almeno 2 squadre per {lg}.")
     else:
@@ -1009,7 +1149,9 @@ with tab1:
         xi_mode = c4.selectbox("Giocatori", ["Probabile XI", "Tutti sopra soglia"], key=f"t1_xi_{lg}")
         min_r = st.slider("Soglia minuti %", 0, 95, 70, 5, key=f"t1_min_{lg}") / 100.0
 
-        if h != a:
+        if h == a:
+            st.warning("Seleziona due squadre diverse per Casa e Trasferta.")
+        else:
             try:
                 base = analyze_matchup(avail_t, players_df, lg, h, a)
                 hyb = build_prediction(base, h, a, avail_t, eff_vs, p_cst, ref_df, hist_all, None if ref == "Nessuno" else ref, min_r, xi_mode == "Probabile XI")
