@@ -415,15 +415,31 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty or "team" not in df.columns:
         return df
     w = norm_league(df)
+    w = w.loc[:, ~w.columns.duplicated(keep="last")].copy()
     w["_cid"] = w["team"].astype(str).apply(lambda t: club_id(t) or norm_search(t))
     w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
-    num_cols = [c for c in ["matches","W","D","L","Pts","GD","gf","ga","xg","xga","shots","shots_conceded","sot","fouls_committed","fouls_suffered","corners","corners_conceded","yellow_cards","assists","raw_SoT%","raw_SoT/90","raw_G/SoT"] if c in w.columns]
+    num_cols = [
+        c for c in [
+            "matches", "W", "D", "L", "Pts", "GD", "gf", "ga", "xg", "xga",
+            "shots", "shots_conceded", "sot", "fouls_committed", "fouls_suffered",
+            "corners", "corners_conceded", "yellow_cards", "assists",
+            "raw_SoT%", "raw_SoT/90", "raw_G/SoT",
+        ]
+        if c in w.columns
+    ]
     for c in num_cols:
         w[c] = clean_num(w[c])
-    def comb(g):
-        r = {"team": g["team"].iloc[0], "league": g["_lg"].iloc[0]}
+
+    rows = []
+    for (_, lg_val), g in w.groupby(["_cid", "_lg"], sort=False):
+        team_vals = [str(v).strip() for v in g["team"].dropna() if str(v).strip() not in ("", "nan", "None")]
+        r = {
+            "team": team_vals[0] if team_vals else "",
+            "league": lg_val,
+        }
         for c in g.columns:
-            if c in ("team", "league", "_cid", "_lg"): continue
+            if c in ("team", "league", "_cid", "_lg"):
+                continue
             vals = g[c].dropna()
             if c in num_cols:
                 nz = vals[vals != 0]
@@ -431,9 +447,10 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
             else:
                 ne = [v for v in vals if str(v).strip() not in ("", "nan", "None")]
                 r[c] = ne[0] if ne else None
-        return pd.Series(r)
-    out = w.groupby(["_cid", "_lg"], as_index=False).apply(comb, include_groups=False).reset_index(drop=True)
-    return dedupe_teams_df(out.drop(columns=["_cid", "_lg"], errors="ignore"))
+        rows.append(r)
+
+    out = pd.DataFrame(rows)
+    return dedupe_teams_df(out)
 
 @st.cache_data(show_spinner=False)
 def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.DataFrame:
