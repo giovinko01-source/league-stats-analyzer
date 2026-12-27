@@ -54,141 +54,109 @@ REF_KEYS = {
     "pen": ("pen_per_match", "rigori_media", "rigori_partita", "pen_pg"),
 }
 
+CL_PREFIX_RE = re.compile(
+    r"^(?:a|it|esso|essere|di|es|fr|pt|az|cz|sk|tr|ua|gr|no)\s+",
+    flags=re.I,
+)
+
 CLUB_GROUPS = {
     # Serie A
     "inter": {"inter", "inter milan", "internazionale", "fc internazionale milano", "fc inter milano", "internazionale milano"},
     "milan": {"milan", "ac milan", "milano"},
-    "juventus": {"juventus", "juve", "juventus fc"},
+    "como": {"como", "come", "como 1907"},
+    "genoa": {"genoa", "genova", "genoa cfc"},
     "napoli": {"napoli", "ssc napoli"},
     "roma": {"roma", "as roma"},
-    "lazio": {"lazio", "ss lazio"},
-    "atalanta": {"atalanta", "atalanta bergamo", "atalanta bc"},
-    "fiorentina": {"fiorentina", "acf fiorentina"},
-    "bologna": {"bologna", "bologna fc"},
-    "torino": {"torino", "torino fc"},
     "verona": {"verona", "hellas verona"},
-    "como": {"como", "como 1907", "come"},
-    "genoa": {"genoa", "genoa cfc"},
-    "cagliari": {"cagliari", "cagliari calcio"},
-    "parma": {"parma", "parma calcio"},
-    "udinese": {"udinese", "udinese calcio"},
-    "empoli": {"empoli", "empoli fc"},
-    "lecce": {"lecce", "us lecce"},
-    "monza": {"monza", "ac monza"},
-    "venezia": {"venezia", "venezia fc"},
     # Premier League
-    "arsenal": {"arsenal", "arsenal fc"},
     "man_city": {"manchester city", "man city", "manchester city fc"},
     "man_utd": {"manchester united", "man utd", "manchester utd", "manchester united fc"},
-    "liverpool": {"liverpool", "liverpool fc"},
-    "chelsea": {"chelsea", "chelsea fc"},
     "newcastle": {"newcastle", "newcastle united", "newcastle united fc"},
     "tottenham": {"tottenham", "tottenham hotspur", "spurs"},
-    "aston_villa": {"aston villa", "villa"},
     "wolves": {"wolves", "wolverhampton", "wolverhampton wanderers"},
     "brighton": {"brighton", "brighton and hove albion", "brighton & hove albion"},
     "west_ham": {"west ham", "west ham united"},
-    "nottingham": {"nottingham", "nottingham forest", "nottingham forest fc"},
-    "everton": {"everton", "everton fc"},
-    "fulham": {"fulham", "fulham fc"},
-    "brentford": {"brentford", "brentford fc"},
-    "crystal_palace": {"crystal palace", "palace"},
-    "bournemouth": {"bournemouth", "afc bournemouth"},
-    "leicester": {"leicester", "leicester city"},
-    "ipswich": {"ipswich", "ipswich town"},
-    "southampton": {"southampton", "southampton fc"},
+    "nottingham": {"nottingham", "nottingham forest", "nott m forest", "nott'm forest", "nottingham forest fc"},
+    "coventry": {"coventry", "coventry city"},
+    "hull": {"hull", "hull city"},
+    "leeds": {"leeds", "leeds united"},
     # La Liga
-    "real_madrid": {"real madrid", "madrid"},
-    "barcelona": {"barcelona", "fc barcelona", "barca", "barça"},
-    "atletico": {"atletico madrid", "atlético madrid", "atletico"},
-    "athletic": {"athletic bilbao", "athletic club", "bilbao"},
+    "atletico": {"atletico madrid", "atlético madrid", "ath madrid", "atletico"},
+    "athletic": {"athletic bilbao", "athletic club", "ath bilbao", "bilbao"},
     "real_sociedad": {"real sociedad", "sociedad"},
-    "real_betis": {"real betis", "betis"},
-    "villarreal": {"villarreal", "villarreal cf"},
-    "sevilla": {"sevilla", "sevilla fc"},
-    "valencia": {"valencia", "valencia cf"},
-    "girona": {"girona", "girona fc"},
-    "osasuna": {"osasuna", "ca osasuna"},
-    "celta_vigo": {"celta vigo", "celta", "rc celta"},
-    "mallorca": {"mallorca", "rcd mallorca"},
-    "getafe": {"getafe", "getafe cf"},
-    "alaves": {"alaves", "deportivo alaves"},
-    "las_palmas": {"las palmas", "ud las palmas"},
-    "rayo_vallecano": {"rayo vallecano", "rayo"},
-    "espanyol": {"espanyol", "rcd espanyol"},
+    "deportivo": {"dep a coruna", "deportivo la coruna", "la coruna", "coruna"},
+    "espanyol": {"espanyol", "espanol", "rcd espanyol"},
+    "rayo_vallecano": {"rayo vallecano", "vallecano", "rayo"},
+    "racing_santander": {"racing sant", "racing santander", "santander", "real racing club"},
+    "barcelona": {"barcelona", "barcellona", "fc barcelona"},
     # Bundesliga
-    "bayern": {"bayern", "bayern munich", "bayern munchen", "fc bayern munchen", "bayern monaco"},
     "leverkusen": {"leverkusen", "bayer leverkusen"},
+    "bayern": {"bayern", "bayern munich", "bayern munchen", "fc bayern munchen", "bayern monaco"},
     "dortmund": {"dortmund", "borussia dortmund", "bvb"},
+    "augsburg": {"augsburg", "fc augsburg", "augusta"},
     "rb_leipzig": {"rb leipzig", "leipzig", "rasenballsport leipzig", "rb lipsia", "lipsia"},
     "stuttgart": {"stuttgart", "vfb stuttgart", "stoccarda"},
-    "frankfurt": {"frankfurt", "eintracht frankfurt"},
-    "freiburg": {"freiburg", "sc freiburg"},
-    "hoffenheim": {"hoffenheim", "tsg hoffenheim"},
-    "wolfsburg": {"wolfsburg", "vfl wolfsburg"},
-    "mainz": {"mainz", "mainz 05", "1 fsv mainz 05"},
-    "augsburg": {"augsburg", "fc augsburg", "augusta"},
     "werder_bremen": {"werder bremen", "bremen", "sv werder bremen", "werder brema"},
-    "monchengladbach": {"monchengladbach", "borussia monchengladbach", "gladbach"},
-    "union_berlin": {"union berlin", "1 fc union berlin"},
-    "bochum": {"bochum", "vfl bochum"},
-    "heidenheim": {"heidenheim", "1 fc heidenheim"},
-    "holstein_kiel": {"holstein kiel", "kiel"},
-    "st_pauli": {"st pauli", "fc st pauli"},
     "schalke": {"schalke", "schalke 04", "fc schalke 04"},
-    "paderborn": {"paderborn", "sc paderborn", "sc paderborn 07"},
-    # Ligue 1
-    "psg": {"psg", "paris saint germain", "paris saint-germain", "paris sg"},
-    "marseille": {"marseille", "olympique de marseille", "marsiglia"},
+    "union_berlin": {"union berlin", "1 fc union berlin"},
+    "paderborn": {"paderborn", "paderborn 07", "sc paderborn", "sc paderborn 07"},
+    "freiburg": {"freiburg", "friburgo", "sc freiburg"},
+    "hamburg": {"hamburg", "hamburger sv"},
+    "frankfurt": {"frankfurt", "ein frankfurt", "eintracht frankfurt", "francoforte"},
+    "monchengladbach": {"monchengladbach", "m gladbach", "m'gladbach", "borussia monchengladbach"},
+    "koln": {"koln", "fc koln", "colonia", "cologne"},
+    # Ligue 1 / UCL
+    "psg": {"psg", "paris saint germain", "paris saint-germain", "parigi sg"},
     "lyon": {"lyon", "olympique lyonnais", "lione"},
-    "monaco": {"monaco", "as monaco"},
-    "lille": {"lille", "losc lille"},
-    "nice": {"nice", "ogc nice", "nizza"},
-    "lens": {"lens", "rc lens"},
-    "rennes": {"rennes", "stade rennais"},
-    "brest": {"brest", "stade brestois"},
-    "strasbourg": {"strasbourg", "rc strasbourg"},
-    "reims": {"reims", "stade de reims"},
-    "toulouse": {"toulouse", "toulouse fc"},
-    "nantes": {"nantes", "fc nantes"},
-    "montpellier": {"montpellier", "montpellier hsc"},
-    "auxerre": {"auxerre", "aj auxerre"},
-    "angers": {"angers", "angers sco"},
-    "le_havre": {"le havre", "le havre ac"},
-    "saint_etienne": {"saint etienne", "as saint etienne"},
+    "marseille": {"marseille", "olympique de marseille", "marsiglia"},
+    "lens": {"lens", "lente", "rc lens"},
+    "porto": {"porto", "fc porto"},
+    "sporting_cp": {"sporting cp", "sporting lisbon"},
+    "club_brugge": {"club brugge", "brugge"},
     # Eredivisie
     "psv": {"psv", "psv eindhoven"},
     "ajax": {"ajax", "ajax amsterdam"},
     "feyenoord": {"feyenoord", "feyenoord rotterdam"},
-    "az": {"az", "az alkmaar", "alkmaar"},
-    "twente": {"twente", "fc twente"},
-    "utrecht": {"utrecht", "fc utrecht"},
+    "den_haag": {"den haag", "ado den haag"},
+    "fortuna_sittard": {"fortuna sittard", "for sittard"},
+    "nijmegen": {"nijmegen", "nec nijmegen"},
+    "sparta_rotterdam": {"sparta rotterdam", "sparta r", "sparta r."},
 }
 
 CANONICAL_LABELS = {
-    "inter": "Inter", "milan": "AC Milan", "juventus": "Juventus", "napoli": "Napoli", "roma": "AS Roma",
-    "lazio": "Lazio", "atalanta": "Atalanta", "fiorentina": "Fiorentina", "bologna": "Bologna", "torino": "Torino",
-    "verona": "Hellas Verona", "como": "Como", "genoa": "Genoa", "cagliari": "Cagliari", "parma": "Parma",
-    "udinese": "Udinese", "empoli": "Empoli", "lecce": "Lecce", "monza": "Monza", "venezia": "Venezia",
-    "arsenal": "Arsenal", "man_city": "Manchester City", "man_utd": "Manchester United", "liverpool": "Liverpool",
-    "chelsea": "Chelsea", "newcastle": "Newcastle United", "tottenham": "Tottenham Hotspur", "aston_villa": "Aston Villa",
-    "wolves": "Wolverhampton Wanderers", "brighton": "Brighton", "west_ham": "West Ham United", "nottingham": "Nottingham Forest",
-    "everton": "Everton", "fulham": "Fulham", "brentford": "Brentford", "crystal_palace": "Crystal Palace",
-    "bournemouth": "Bournemouth", "leicester": "Leicester City", "ipswich": "Ipswich Town", "southampton": "Southampton",
-    "real_madrid": "Real Madrid", "barcelona": "Barcelona", "atletico": "Atletico Madrid", "athletic": "Athletic Club",
-    "real_sociedad": "Real Sociedad", "real_betis": "Real Betis", "villarreal": "Villarreal", "sevilla": "Sevilla",
-    "valencia": "Valencia", "girona": "Girona", "osasuna": "Osasuna", "celta_vigo": "Celta Vigo", "mallorca": "Mallorca",
-    "getafe": "Getafe", "alaves": "Alaves", "las_palmas": "Las Palmas", "rayo_vallecano": "Rayo Vallecano", "espanyol": "Espanyol",
-    "bayern": "Bayern Munich", "leverkusen": "Bayer Leverkusen", "dortmund": "Borussia Dortmund", "rb_leipzig": "RB Leipzig",
-    "stuttgart": "VfB Stuttgart", "frankfurt": "Eintracht Frankfurt", "freiburg": "SC Freiburg", "hoffenheim": "Hoffenheim",
-    "wolfsburg": "Wolfsburg", "mainz": "Mainz 05", "augsburg": "FC Augsburg", "werder_bremen": "Werder Bremen",
-    "monchengladbach": "Monchengladbach", "union_berlin": "Union Berlin", "bochum": "Bochum", "heidenheim": "Heidenheim",
-    "holstein_kiel": "Holstein Kiel", "st_pauli": "St. Pauli", "schalke": "Schalke 04", "paderborn": "SC Paderborn 07",
-    "psg": "PSG", "marseille": "Marseille", "lyon": "Lyon", "monaco": "Monaco", "lille": "Lille", "nice": "Nice",
-    "lens": "Lens", "rennes": "Rennes", "brest": "Brest", "strasbourg": "Strasbourg", "reims": "Reims", "toulouse": "Toulouse",
-    "nantes": "Nantes", "montpellier": "Montpellier", "auxerre": "Auxerre", "angers": "Angers", "le_havre": "Le Havre",
-    "saint_etienne": "Saint-Etienne",
-    "psv": "PSV Eindhoven", "ajax": "Ajax", "feyenoord": "Feyenoord", "az": "AZ Alkmaar", "twente": "Twente", "utrecht": "Utrecht",
+    "genoa": "Genoa",
+    "coventry": "Coventry City",
+    "hull": "Hull City",
+    "leeds": "Leeds United",
+    "nottingham": "Nottingham Forest",
+    "athletic": "Athletic Club",
+    "atletico": "Atletico Madrid",
+    "deportivo": "Deportivo La Coruna",
+    "espanyol": "Espanyol",
+    "rayo_vallecano": "Rayo Vallecano",
+    "racing_santander": "Racing Santander",
+    "paderborn": "SC Paderborn 07",
+    "freiburg": "SC Freiburg",
+    "hamburg": "Hamburger SV",
+    "frankfurt": "Eintracht Frankfurt",
+    "monchengladbach": "Monchengladbach",
+    "koln": "FC Koln",
+    "augsburg": "FC Augsburg",
+    "rb_leipzig": "RB Leipzig",
+    "stuttgart": "VfB Stuttgart",
+    "werder_bremen": "Werder Bremen",
+    "schalke": "Schalke 04",
+    "union_berlin": "Union Berlin",
+    "bayern": "Bayern Munich",
+    "leverkusen": "Bayer Leverkusen",
+    "inter": "Inter",
+    "milan": "AC Milan",
+    "man_city": "Manchester City",
+    "man_utd": "Manchester United",
+    "lens": "Lens",
+    "psg": "PSG",
+    "porto": "Porto",
+    "sporting_cp": "Sporting CP",
 }
 
 st.session_state.setdefault("db_tick", 0)
@@ -257,46 +225,62 @@ def strip_acc(s: str) -> str:
 def norm_search(txt: str) -> str:
     return re.sub(r"\s+", " ", strip_acc(txt).lower()).strip()
 
-def club_id(raw: str) -> str:
-    s = strip_acc(normalize_fbref_team_name(raw, strip_vs=True).lower()).strip()
+def clean_team_raw_name(raw: str, league: str = "") -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    lg = normalize_league_name(league, "")
+    if lg != "Ligue 1" and (lg == "Champions League" or CL_PREFIX_RE.match(s)):
+        s = CL_PREFIX_RE.sub("", s).strip()
+    return normalize_fbref_team_name(s, strip_vs=True).strip()
+
+def club_id(raw: str, league: str = "") -> str:
+    cleaned = clean_team_raw_name(raw, league)
+    s = strip_acc(cleaned.lower()).strip()
     s = re.sub(r"^(eng|es|de|fr|it|pt|nl|be|tr|gr|sk|hr|at|ch|dk|se|no|pl|cz|ro|bg|rs|ua|ru)\s+", "", s)
     s_clean = re.sub(r"\b(fc|cf|sc|ac|as|ss|us|rc|cd|sd|ud|sv|ssc|afc|bfc|calcio|sporting)\b", " ", s)
     s_clean = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9'\s&]", " ", s_clean)).strip()
 
-    if "internazionale" in s or re.fullmatch(r"(fc\s+)?inter(\s+milan|\s+milano)?", s_clean):
-        return "inter"
-    if re.fullmatch(r"(ac\s+)?milan(o)?", s_clean):
-        return "milan"
-    if "city" in s_clean and ("man" in s_clean or "manchester" in s_clean):
-        return "man_city"
-    if ("united" in s_clean or "utd" in s_clean) and ("man" in s_clean or "manchester" in s_clean):
-        return "man_utd"
+    if normalize_league_name(league, "") != "Ligue 1":
+        if "internazionale" in s or re.fullmatch(r"(fc\s+)?inter(\s+milan|\s+milano)?", s_clean):
+            return "inter"
+        if re.fullmatch(r"(ac\s+)?milan(o)?", s_clean):
+            return "milan"
+        if "city" in s_clean and ("man" in s_clean or "manchester" in s_clean):
+            return "man_city"
+        if ("united" in s_clean or "utd" in s_clean) and ("man" in s_clean or "manchester" in s_clean):
+            return "man_utd"
 
-    for cid, variants in CLUB_GROUPS.items():
-        norm_vars = {strip_acc(v.lower()).strip() for v in variants}
-        if s in norm_vars or s_clean in norm_vars:
-            return cid
+        for cid, variants in CLUB_GROUPS.items():
+            norm_vars = {strip_acc(v.lower()).strip() for v in variants}
+            if s in norm_vars or s_clean in norm_vars:
+                return cid
 
     toks = set(s_clean.split())
     return " ".join(sorted(toks)) if toks else ""
 
-def canonical_team_display(raw: str) -> str:
-    cid = club_id(raw)
+def canonical_team_display(raw: str, league: str = "") -> str:
+    cleaned = clean_team_raw_name(raw, league)
+    if normalize_league_name(league, "") == "Ligue 1":
+        return cleaned
+    cid = club_id(cleaned, league)
     if cid in CANONICAL_LABELS:
         return CANONICAL_LABELS[cid]
-    return normalize_fbref_team_name(raw, strip_vs=True).strip()
+    return cleaned
 
-def teams_match(a: str, b: str) -> bool:
-    ca, cb = club_id(a), club_id(b)
+def teams_match(a: str, b: str, league: str = "") -> bool:
+    if normalize_league_name(league, "") == "Ligue 1":
+        return norm_search(a) == norm_search(b)
+    ca, cb = club_id(a, league), club_id(b, league)
     return bool(ca and cb and ca == cb)
 
-def find_team_index(options: list[str], target: str) -> int:
+def find_team_index(options: list[str], target: str, league: str = "") -> int:
     if not options:
         return 0
     if target in options:
         return options.index(target)
     for i, opt in enumerate(options):
-        if teams_match(opt, target):
+        if teams_match(opt, target, league):
             return i
     return 0
 
@@ -305,13 +289,15 @@ def unique_league_teams(df: pd.DataFrame, league: str) -> list[str]:
         return []
     target_lg = normalize_league_name(league)
     sub = df[df["league"].apply(lambda x: normalize_league_name(x) == target_lg)]
+    if target_lg == "Ligue 1":
+        return sorted({str(t).strip() for t in sub["team"].dropna() if str(t).strip()})
     by_id: dict[str, str] = {}
     for raw_t in sub["team"].dropna().astype(str):
         t = raw_t.strip()
         if not t:
             continue
-        key = club_id(t) or norm_search(t)
-        cand = canonical_team_display(t)
+        key = club_id(t, target_lg) or norm_search(t)
+        cand = canonical_team_display(t, target_lg)
         if key not in by_id:
             by_id[key] = cand
         elif len(cand) > len(by_id[key]) and not cand.lower().startswith("augusta"):
@@ -435,6 +421,7 @@ def is_fd_csv(df: pd.DataFrame) -> bool:
 def transform_fd(raw: pd.DataFrame, league: str):
     w = raw.copy()
     low = {str(c).strip().lower(): c for c in w.columns}
+    league = normalize_league_name(league)
     w["league"] = league
     dt = pd.to_datetime(w[low["date"]], errors="coerce") if "date" in low else pd.NaT
     w["date"] = dt.dt.strftime("%Y-%m-%d") if hasattr(dt, "dt") else ""
@@ -461,7 +448,7 @@ def transform_fd(raw: pd.DataFrame, league: str):
         sh = float(hs[hm].sum() + as_[am].sum())
         sot = float(hst[hm].sum() + ast[am].sum())
         rows.append({
-            "team": canonical_team_display(t), "league": league, "matches": mp, "W": w_cnt, "D": d_cnt, "L": l_cnt, "Pts": w_cnt * 3 + d_cnt,
+            "team": canonical_team_display(t, league), "league": league, "matches": mp, "W": w_cnt, "D": d_cnt, "L": l_cnt, "Pts": w_cnt * 3 + d_cnt,
             "gf": gf, "ga": ga, "GD": gf - ga, "xg": float(hxg[hm].sum() + axg[am].sum()), "xga": float(axg[hm].sum() + hxg[am].sum()),
             "shots": sh, "shots_conceded": float(as_[hm].sum() + hs[am].sum()), "sot": sot,
             "fouls_committed": float(hf[hm].sum() + af[am].sum()), "fouls_suffered": float(af[hm].sum() + hf[am].sum()),
@@ -478,9 +465,10 @@ def norm_teams_tbl(df: pd.DataFrame, league: str, is_opp: bool = False) -> pd.Da
     tc = next((low[k] for k in ("squadra", "team", "squad", "club", "home_team") if k in low), None)
     if not tc:
         return pd.DataFrame()
+    lg = normalize_league_name(league)
     out = pd.DataFrame({
-        "team": df[tc].apply(lambda v: canonical_team_display(normalize_fbref_team_name(v, strip_vs=is_opp))),
-        "league": normalize_league_name(league),
+        "team": df[tc].apply(lambda v: canonical_team_display(normalize_fbref_team_name(v, strip_vs=is_opp), lg)),
+        "league": lg,
     })
     mapping = {
         "matches": ("mp", "pg", "partite", "matches"), "W": ("w", "v"), "D": ("d", "p"), "L": ("l", "s"),
@@ -499,7 +487,7 @@ def norm_teams_tbl(df: pd.DataFrame, league: str, is_opp: bool = False) -> pd.Da
             out[sc] = df[c]
     if merge_fbref_team_exports:
         try:
-            fb = merge_fbref_team_exports([df], league=league, is_opponent=is_opp)
+            fb = merge_fbref_team_exports([df], league=lg, is_opponent=is_opp)
             for c in fb.columns:
                 if c not in ("league", "scope", "team") and c not in out.columns:
                     out[c] = fb[c].values
@@ -511,12 +499,15 @@ def dedupe_teams_df(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty or "team" not in df.columns:
         return df
     w = norm_league(df)
-    w["_cid"] = w["team"].astype(str).apply(lambda t: club_id(t) or norm_search(t))
     w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
+    w["_cid"] = [
+        norm_search(t) if lg == "Ligue 1" else (club_id(t, lg) or norm_search(t))
+        for t, lg in zip(w["team"].astype(str), w["_lg"])
+    ]
     w["_mp"] = clean_num(w["matches"]) if "matches" in w.columns else 0.0
     w["_src_rank"] = w["fonte"].map({"API + CSV": 3, "CSV": 2, "API": 1}).fillna(0) if "fonte" in w.columns else 0
     w = w.sort_values(["_mp", "_src_rank"], ascending=False).drop_duplicates(subset=["_cid", "_lg"], keep="first")
-    w["team"] = w["team"].astype(str).apply(canonical_team_display)
+    w["team"] = [canonical_team_display(t, lg) for t, lg in zip(w["team"].astype(str), w["_lg"])]
     w["league"] = w["_lg"]
     return w.drop(columns=["_cid", "_lg", "_mp", "_src_rank"], errors="ignore").reset_index(drop=True)
 
@@ -536,7 +527,9 @@ def merge_players_df(df: pd.DataFrame) -> pd.DataFrame:
         if not pname:
             continue
         tname = str(rd.get(tc, "")).strip() if tc else ""
-        key = (normalize_league_name(rd.get("league", "Altro")), club_id(tname) or norm_search(tname), norm_search(pname))
+        lg = normalize_league_name(rd.get("league", "Altro"))
+        tkey = norm_search(tname) if lg == "Ligue 1" else (club_id(tname, lg) or norm_search(tname))
+        key = (lg, tkey, norm_search(pname))
         if key not in merged_map:
             merged_map[key] = dict(rd)
         else:
@@ -554,8 +547,11 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
         return df
     w = norm_league(df)
     w = w.loc[:, ~w.columns.duplicated(keep="last")].copy()
-    w["_cid"] = w["team"].astype(str).apply(lambda t: club_id(t) or norm_search(t))
     w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
+    w["_cid"] = [
+        norm_search(t) if lg == "Ligue 1" else (club_id(t, lg) or norm_search(t))
+        for t, lg in zip(w["team"].astype(str), w["_lg"])
+    ]
     num_cols = [
         c for c in [
             "matches", "W", "D", "L", "Pts", "GD", "gf", "ga", "xg", "xga",
@@ -570,7 +566,7 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
 
     rows = []
     for (_, lg_val), g in w.groupby(["_cid", "_lg"], sort=False):
-        team_vals = [canonical_team_display(v) for v in g["team"].dropna() if str(v).strip() not in ("", "nan", "None")]
+        team_vals = [canonical_team_display(v, lg_val) for v in g["team"].dropna() if str(v).strip() not in ("", "nan", "None")]
         r = {"team": team_vals[0] if team_vals else "", "league": lg_val}
         for c in g.columns:
             if c in ("team", "league", "_cid", "_lg"):
@@ -601,8 +597,11 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.Da
 
     def _index_df(df_x: pd.DataFrame) -> dict[tuple[str, str], dict]:
         w = df_x.copy()
-        w["_cid"] = w["team"].astype(str).apply(lambda t: club_id(t) or norm_search(t))
         w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
+        w["_cid"] = [
+            norm_search(t) if lg == "Ligue 1" else (club_id(t, lg) or norm_search(t))
+            for t, lg in zip(w["team"].astype(str), w["_lg"])
+        ]
         for col in num_cols:
             if col in w.columns:
                 w[col] = clean_num(w[col])
@@ -650,19 +649,21 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.Da
         else:
             row = dict(cd)
             row["fonte"] = "CSV"
-        row["team"] = canonical_team_display(row.get("team", ""))
-        row["league"] = normalize_league_name(row.get("league", "Altro"))
+        lg = normalize_league_name(row.get("league", "Altro"))
+        row["team"] = canonical_team_display(row.get("team", ""), lg)
+        row["league"] = lg
         merged_rows.append(row)
 
     out = pd.DataFrame(merged_rows).drop(columns=["_cid", "_lg"], errors="ignore")
     out = out.loc[:, ~out.columns.duplicated(keep="last")].reset_index(drop=True)
     return dedupe_teams_df(out)
 
-def find_team_row(df: pd.DataFrame, name: str) -> dict:
+def find_team_row(df: pd.DataFrame, name: str, league: str = "") -> dict:
     if df.empty or "team" not in df.columns:
         return {}
     for _, r in df.iterrows():
-        if teams_match(str(r.get("team", "")), name):
+        lg = str(r.get("league", league))
+        if teams_match(str(r.get("team", "")), name, lg):
             return r.to_dict()
     return {}
 
@@ -724,14 +725,14 @@ def pos_bucket(row: dict) -> tuple[str, str]:
     if any(t in u for t in ("GK", "POR")): return raw, "GK"
     return raw, "MF"
 
-def pick_xi(cands: list[dict], side: str) -> list[dict]:
+def pick_xi(cands: list[dict], side: str, league: str = "") -> list[dict]:
     s = sorted(cands, key=lambda x: (x["mins"], x["n90"]), reverse=True)
     sel, used = [], set()
     def take(buckets, lim):
         n = 0
         for it in s:
             if n >= lim: break
-            k = f"{norm_search(it['player'])}::{club_id(it['team'])}"
+            k = f"{norm_search(it['player'])}::{club_id(it['team'], league)}"
             if k not in used and it["macro"] in buckets:
                 cp = dict(it); cp["xi"] = True; cp["side"] = side
                 sel.append(cp); used.add(k); n += 1
@@ -753,7 +754,7 @@ def upcoming_fixtures(df: pd.DataFrame, league: str, limit: int = 15) -> pd.Data
         w = (fut if not fut.empty else w).sort_values("_dt", na_position="last").drop(columns=["_dt"])
     return w.head(limit).reset_index(drop=True)
 
-def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataFrame, fix_df: pd.DataFrame) -> dict:
+def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataFrame, fix_df: pd.DataFrame, league: str = "") -> dict:
     out = {"cards": 1.0, "fouls": 1.0, "h_fat": 1.0, "a_fat": 1.0, "h_rest": None, "a_rest": None,
            "ref_name": None, "ref_mp": None, "ref_yc": None, "ref_rc": None, "ref_pen": None, "ref_fls": None}
     if ref_name and ref_name != "Nessuno" and not ref_df.empty:
@@ -775,7 +776,7 @@ def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataF
         now = pd.Timestamp.now(tz="UTC")
         dt = pd.to_datetime(fix_df["date"], errors="coerce", utc=True)
         for fk, dk, tm in (("h_fat", "h_rest", home), ("a_fat", "a_rest", away)):
-            sub = fix_df[fix_df["home_team"].astype(str).apply(lambda x: teams_match(x, tm)) | fix_df["away_team"].astype(str).apply(lambda x: teams_match(x, tm))].assign(_dt=dt).dropna(subset=["_dt"])
+            sub = fix_df[fix_df["home_team"].astype(str).apply(lambda x: teams_match(x, tm, league)) | fix_df["away_team"].astype(str).apply(lambda x: teams_match(x, tm, league))].assign(_dt=dt).dropna(subset=["_dt"])
             sub = sub[sub["_dt"] < now]
             if not sub.empty:
                 days = max(0.5, (now - sub.sort_values("_dt", ascending=False).iloc[0]["_dt"]).total_seconds() / 86400.0)
@@ -783,17 +784,17 @@ def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataF
                 out[fk] = 0.92 if days < 3.5 else (0.97 if days < 5.0 else 1.0)
     return out
 
-def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs: pd.DataFrame, p_cst: pd.DataFrame, ref_df: pd.DataFrame, fix_df: pd.DataFrame, ref_name: str | None, min_ratio: float, only_xi: bool) -> dict:
+def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs: pd.DataFrame, p_cst: pd.DataFrame, ref_df: pd.DataFrame, fix_df: pd.DataFrame, ref_name: str | None, min_ratio: float, only_xi: bool, league: str = "") -> dict:
     base = base or {}
-    hc, ac = find_team_row(t_cst, home), find_team_row(t_cst, away)
-    hvs, avs = find_team_row(t_vs, home), find_team_row(t_vs, away)
+    hc, ac = find_team_row(t_cst, home, league), find_team_row(t_cst, away, league)
+    hvs, avs = find_team_row(t_vs, home, league), find_team_row(t_vs, away, league)
     api_h = min(max(to_float(base.get("exp_home"), 1.35), 0.35), 2.35)
     api_a = min(max(to_float(base.get("exp_away"), 1.05), 0.30), 2.05)
     h_mp = max(to_float(hc.get("matches"), 0.0), 1.0)
     a_mp = max(to_float(ac.get("matches"), 0.0), 1.0)
     h_vs_mp = max(to_float(hvs.get("matches"), h_mp) if hvs else h_mp, 1.0)
     a_vs_mp = max(to_float(avs.get("matches"), a_mp) if avs else a_mp, 1.0)
-    mult = ref_multipliers(home, away, ref_name, ref_df, fix_df)
+    mult = ref_multipliers(home, away, ref_name, ref_df, fix_df, league)
 
     def rate_pg(row: dict, keys: tuple[str, ...], mp: float, default_pg: float, lo: float, hi: float) -> float:
         if not row:
@@ -935,12 +936,12 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
         pc = next((low[k] for k in ("giocatore", "player", "name", "raw_giocatore") if k in low), None)
         tc = next((low[k] for k in ("squadra", "team", "squad", "raw_squadra") if k in low), None)
         if pc and tc:
-            home_id, away_id = club_id(home), club_id(away)
-            sub_p = p_merged[p_merged[tc].astype(str).apply(lambda t: club_id(t) in {home_id, away_id})]
+            home_id, away_id = club_id(home, league), club_id(away, league)
+            sub_p = p_merged[p_merged[tc].astype(str).apply(lambda t: club_id(t, league) in {home_id, away_id})]
             cands = []
             for _, r in sub_p.iterrows():
                 rd = r.to_dict()
-                tid = club_id(str(rd.get(tc, "")).strip())
+                tid = club_id(str(rd.get(tc, "")).strip(), league)
                 if tid == home_id: ish, team_label = True, home
                 elif tid == away_id: ish, team_label = False, away
                 else: continue
@@ -972,13 +973,13 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                     "yc_90": bayes_rate(crdy / n90, n90, 0.19 if macro == "MF" else 0.15, 7.0), "xi": False,
                 })
 
-            h_xi, a_xi = pick_xi([x for x in cands if x["ish"]], f"{home} (C)"), pick_xi([x for x in cands if not x["ish"]], f"{away} (T)")
-            xi_keys = {f"{norm_search(x['player'])}::{club_id(x['team'])}" for x in h_xi + a_xi}
+            h_xi, a_xi = pick_xi([x for x in cands if x["ish"]], f"{home} (C)", league), pick_xi([x for x in cands if not x["ish"]], f"{away} (T)", league)
+            xi_keys = {f"{norm_search(x['player'])}::{club_id(x['team'], league)}" for x in h_xi + a_xi}
             max_m = max([x["mins"] for x in cands] + [1.0])
 
             temp_rows = []
             for it in cands:
-                it["xi"] = f"{norm_search(it['player'])}::{club_id(it['team'])}" in xi_keys
+                it["xi"] = f"{norm_search(it['player'])}::{club_id(it['team'], league)}" in xi_keys
                 ratio = it["mins"] / max_m
                 if (only_xi and not it["xi"]) or (not only_xi and ratio < min_ratio):
                     continue
@@ -1122,7 +1123,7 @@ with tab1:
         fh, fa = f"_force_h_{lg}", f"_force_a_{lg}"
         if ch != "Manuale":
             h0, a0 = [x.strip() for x in ch.split(" | ", 1)[1].split(" vs ", 1)]
-            ih, ia = find_team_index(t_list, h0), find_team_index(t_list, a0)
+            ih, ia = find_team_index(t_list, h0, lg), find_team_index(t_list, a0, lg)
             if ia == ih and len(t_list) > 1:
                 ia = (ih + 1) % len(t_list)
             if st.session_state.get(lk) != ch:
@@ -1154,7 +1155,7 @@ with tab1:
         else:
             try:
                 base = analyze_matchup(avail_t, players_df, lg, h, a)
-                hyb = build_prediction(base, h, a, avail_t, eff_vs, p_cst, ref_df, hist_all, None if ref == "Nessuno" else ref, min_r, xi_mode == "Probabile XI")
+                hyb = build_prediction(base, h, a, avail_t, eff_vs, p_cst, ref_df, hist_all, None if ref == "Nessuno" else ref, min_r, xi_mode == "Probabile XI", lg)
                 p1, px, p2 = hyb["p1"], hyb["px"], hyb["p2"]
 
                 fav_txt = f"Favorita: {h}" if p1 > p2 + 6 else (f"Favorita: {a}" if p2 > p1 + 6 else "Equilibrata")
