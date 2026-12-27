@@ -3,6 +3,6 @@ streamlit
 pandas
 numpy
 openpyxl
-request
+requests
 lxml
 xlrd
