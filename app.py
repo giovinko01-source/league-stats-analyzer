@@ -44,7 +44,6 @@ FINISHED_ST = {"FT", "AET", "PEN", "FINISHED", "PST", "CANC", "ABD", "AWD", "WO"
 DIV_MAP = {"I1": "Serie A", "E0": "Premier League", "SP1": "La Liga", "D1": "Bundesliga", "F1": "Ligue 1", "N1": "Eredivisie"}
 TEAM_COLS = ["team", "matches", "W", "D", "L", "Pts", "GD", "gf", "ga", "shots", "shots_conceded", "fouls_committed", "fouls_suffered", "yellow_cards", "corners", "corners_conceded", "raw_SoT%", "raw_SoT/90", "raw_G/SoT"]
 VS_COLS = ["team", "matches", "gf", "ga", "shots", "shots_conceded", "fouls_committed", "fouls_suffered", "yellow_cards", "corners", "corners_conceded"]
-PLAYER_COLS = ["Giocatore", "Pos", "Squadra", "Gls", "Ast", "Sh", "SoT", "Fls", "Fld"]
 
 REF_KEYS = {
     "name": ("referee", "arbitro", "name"),
@@ -434,10 +433,7 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for (_, lg_val), g in w.groupby(["_cid", "_lg"], sort=False):
         team_vals = [str(v).strip() for v in g["team"].dropna() if str(v).strip() not in ("", "nan", "None")]
-        r = {
-            "team": team_vals[0] if team_vals else "",
-            "league": lg_val,
-        }
+        r = {"team": team_vals[0] if team_vals else "", "league": lg_val}
         for c in g.columns:
             if c in ("team", "league", "_cid", "_lg"):
                 continue
@@ -450,8 +446,7 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
                 r[c] = ne[0] if ne else None
         rows.append(r)
 
-    out = pd.DataFrame(rows)
-    return dedupe_teams_df(out)
+    return dedupe_teams_df(pd.DataFrame(rows))
 
 @st.cache_data(show_spinner=False)
 def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.DataFrame:
@@ -656,31 +651,73 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     api_a = min(max(to_float(base.get("exp_away"), 1.05), 0.30), 2.05)
     h_mp = max(to_float(hc.get("matches"), 0.0), 1.0)
     a_mp = max(to_float(ac.get("matches"), 0.0), 1.0)
+    h_vs_mp = max(to_float(hvs.get("matches"), h_mp) if hvs else h_mp, 1.0)
+    a_vs_mp = max(to_float(avs.get("matches"), a_mp) if avs else a_mp, 1.0)
     mult = ref_multipliers(home, away, ref_name, ref_df, fix_df)
 
-    def att(r, mp, fb):
-        if not r: return fb
-        gf = to_float(r.get("gf"), 0.0) or to_float(r.get("xg"), 0.0) or fb * mp
-        val = gf / mp if gf > mp * 0.35 else gf
-        return max(0.45, min(2.35, val))
+    def rate_pg(row: dict, keys: tuple[str, ...], mp: float, default_pg: float, lo: float, hi: float) -> float:
+        if not row:
+            return default_pg
+        val = p_metric(row, keys)
+        if val <= 0:
+            return default_pg
+        pg = val if (lo <= val <= hi and mp >= 5.0 and val < mp * 0.65) else (val / max(mp, 1.0))
+        if pg <= 0:
+            return default_pg
+        return max(lo, min(hi, pg))
 
-    def defs(r, vs, mp, fb):
-        if vs and (to_float(vs.get("ga"), 0.0) or to_float(vs.get("gf"), 0.0)) > 0:
-            vmp = max(to_float(vs.get("matches"), mp), 1.0)
-            raw_d = to_float(vs.get("ga"), 0.0) or to_float(vs.get("gf"), 0.0)
-            val = raw_d / vmp if raw_d > vmp * 0.35 else raw_d
-            return max(0.45, min(2.35, val))
-        if r:
-            raw_ga = to_float(r.get("ga"), fb * mp)
-            val = raw_ga / mp if raw_ga > mp * 0.35 else raw_ga
-            return max(0.45, min(2.35, val))
+    def quality_boosts(row: dict, mp: float):
+        if not row:
+            return 1.0, 1.0, 1.0, 33.0
+        sh_pg = rate_pg(row, ("shots", "sh"), mp, 11.5, 4.0, 26.0)
+        sot_pct = p_metric(row, ("sot%",))
+        if sot_pct <= 0:
+            sot_tot = p_metric(row, ("sot", "tiri in porta"))
+            sot_pct = (sot_tot / max(sh_pg * mp, 1.0) * 100.0) if sot_tot > 0 else 33.0
+        g_sot = p_metric(row, ("g/sot",))
+        if g_sot <= 0:
+            gf = to_float(row.get("gf"), 0.0)
+            sot_tot = p_metric(row, ("sot", "tiri in porta"))
+            g_sot = (gf / sot_tot * 100.0) if (gf > 0 and sot_tot > 0) else 30.0
+        elif g_sot <= 1.0:
+            g_sot *= 100.0
+        shot_boost = 1.0 + max(-0.20, min(0.25, (sh_pg - 11.5) * 0.02))
+        acc_boost = 1.0 + max(-0.15, min(0.20, (min(max(sot_pct, 15.0), 60.0) - 33.0) * 0.005))
+        eff_boost = 1.0 + max(-0.15, min(0.20, (min(max(g_sot, 10.0), 65.0) - 30.0) * 0.004))
+        return shot_boost, acc_boost, eff_boost, min(max(sot_pct, 15.0), 60.0)
+
+    h_sh_b, h_acc_b, h_eff_b, h_sot_pct = quality_boosts(hc, h_mp)
+    a_sh_b, a_acc_b, a_eff_b, a_sot_pct = quality_boosts(ac, a_mp)
+
+    def att_idx(row: dict, mp: float, fb: float, sh_b: float, acc_b: float, eff_b: float, fat: float) -> float:
+        if not row:
+            return fb * fat
+        base_g = to_float(row.get("gf"), 0.0) or to_float(row.get("xg"), 0.0)
+        gf_pg = max(0.35, min(3.2, base_g / mp)) if base_g > 0 else fb
+        return max(0.35, min(3.4, gf_pg * sh_b * acc_b * eff_b * fat))
+
+    def def_idx(row: dict, vs: dict, mp: float, vs_mp: float, fb: float) -> float:
+        if vs:
+            conc = to_float(vs.get("ga"), 0.0) or to_float(vs.get("gf"), 0.0)
+            if conc > 0:
+                return max(0.35, min(3.2, conc / vs_mp))
+        if row:
+            ga = to_float(row.get("ga"), 0.0)
+            if ga > 0:
+                return max(0.35, min(3.2, ga / mp))
         return fb
 
-    csv_h = max(0.40, min(2.55, att(hc, h_mp, api_h) * mult["h_fat"] * 0.55 + defs(ac, avs, a_mp, api_h) * 0.45))
-    csv_a = max(0.35, min(2.30, att(ac, a_mp, api_a) * mult["a_fat"] * 0.55 + defs(hc, hvs, h_mp, api_a) * 0.45))
-    w_csv = 0.55 if (hc or ac or hvs or avs) else 0.0
-    exp_h = round(max(0.40, min(2.65, (1 - w_csv) * api_h + w_csv * csv_h)), 2)
-    exp_a = round(max(0.35, min(2.35, (1 - w_csv) * api_a + w_csv * csv_a)), 2)
+    h_att = att_idx(hc, h_mp, api_h, h_sh_b, h_acc_b, h_eff_b, mult["h_fat"])
+    a_att = att_idx(ac, a_mp, api_a, a_sh_b, a_acc_b, a_eff_b, mult["a_fat"])
+    a_def = def_idx(ac, avs, a_mp, a_vs_mp, api_h)
+    h_def = def_idx(hc, hvs, h_mp, h_vs_mp, api_a)
+
+    csv_h = max(0.35, min(3.4, h_att * 0.55 + a_def * 0.45))
+    csv_a = max(0.35, min(3.2, a_att * 0.55 + h_def * 0.45))
+    has_csv = bool(hc or ac or hvs or avs)
+    w_csv = 0.55 if has_csv else 0.0
+    exp_h = round(max(0.35, min(3.6, (1.0 - w_csv) * api_h + w_csv * csv_h)), 2)
+    exp_a = round(max(0.35, min(3.4, (1.0 - w_csv) * api_a + w_csv * csv_a)), 2)
 
     p1 = px = p2 = o25 = btts = 0.0
     scores = []
@@ -697,45 +734,58 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     tot_p = max(p1 + px + p2, 1e-9)
     scores.sort(key=lambda x: x[1], reverse=True)
 
-    def team_shots_pg(r, mp, default_pg):
-        if not r:
-            return default_pg
-        raw = p_metric(r, ("shots", "sh"))
-        if raw <= 0:
-            return default_pg
-        if 6.0 <= raw <= 22.0 and mp >= 5.0:
-            pg = raw
-        else:
-            pg = raw / mp
-        if pg < 5.0 or pg > 24.0:
-            return default_pg
-        return round(0.65 * pg + 0.35 * default_pg, 1)
+    h_own_sh = rate_pg(hc, ("shots", "sh"), h_mp, 0.0, 4.0, 26.0)
+    a_own_sh = rate_pg(ac, ("shots", "sh"), a_mp, 0.0, 4.0, 26.0)
+    h_conc_sh = rate_pg(hvs, ("shots", "sh", "shots_conceded"), h_vs_mp, 0.0, 4.0, 26.0)
+    a_conc_sh = rate_pg(avs, ("shots", "sh", "shots_conceded"), a_vs_mp, 0.0, 4.0, 26.0)
 
-    h_sh = team_shots_pg(hc, h_mp, 12.2)
-    a_sh = team_shots_pg(ac, a_mp, 10.8)
+    def cross_volume(own_v: float, opp_conc_v: float, tempo_fb: float, lo: float, hi: float) -> float:
+        if own_v > 0 and opp_conc_v > 0:
+            val = own_v * 0.55 + opp_conc_v * 0.45
+        elif own_v > 0:
+            val = own_v * 0.78 + tempo_fb * 0.22
+        elif opp_conc_v > 0:
+            val = opp_conc_v * 0.78 + tempo_fb * 0.22
+        else:
+            val = tempo_fb
+        return max(lo, min(hi, val))
+
+    h_sh = round(cross_volume(h_own_sh, a_conc_sh, 11.5 + max(0.0, exp_h - 1.2) * 2.2, 4.5, 25.0), 1)
+    a_sh = round(cross_volume(a_own_sh, h_conc_sh, 10.2 + max(0.0, exp_a - 1.1) * 2.0, 4.5, 24.0), 1)
 
     h_sot_own = team_sot_pg(hc, h_mp, h_sh)
     a_sot_own = team_sot_pg(ac, a_mp, a_sh)
-    h_sot_conc = team_sot_pg(hvs, to_float(hvs.get("matches"), h_mp) if hvs else h_mp, a_sh) if hvs else 0.0
-    a_sot_conc = team_sot_pg(avs, to_float(avs.get("matches"), a_mp) if avs else a_mp, h_sh) if avs else 0.0
-    h_sot = (0.55 * h_sot_own + 0.45 * a_sot_conc) if (hc and a_sot_conc > 0) else (h_sot_own if hc else (a_sot_conc or h_sh * 0.34))
-    a_sot = (0.55 * a_sot_own + 0.45 * h_sot_conc) if (ac and h_sot_conc > 0) else (a_sot_own if ac else (h_sot_conc or a_sh * 0.34))
+    h_sot_conc = team_sot_pg(hvs, h_vs_mp, a_sh) if hvs else 0.0
+    a_sot_conc = team_sot_pg(avs, a_vs_mp, h_sh) if avs else 0.0
+    h_sot = round(cross_volume(h_sot_own * (0.85 + 0.15 * h_acc_b), a_sot_conc, h_sh * (h_sot_pct / 100.0), 1.5, 11.5), 1)
+    a_sot = round(cross_volume(a_sot_own * (0.85 + 0.15 * a_acc_b), h_sot_conc, a_sh * (a_sot_pct / 100.0), 1.5, 11.0), 1)
 
-    h_fls = max(5.0, min(20.0, (to_float(hc.get("fouls_committed"), 12.0 * h_mp) / h_mp) * mult["fouls"]))
-    a_fls = max(5.0, min(20.0, (to_float(ac.get("fouls_committed"), 12.0 * a_mp) / a_mp) * mult["fouls"]))
-    h_yc_b = (to_float(hc.get("yellow_cards"), 0.0) / h_mp) if hc and to_float(hc.get("yellow_cards"), 0.0) > 0 else h_fls * 0.165
-    a_yc_b = (to_float(ac.get("yellow_cards"), 0.0) / a_mp) if ac and to_float(ac.get("yellow_cards"), 0.0) > 0 else a_fls * 0.175
-    if mult["ref_yc"]:
-        sc = (0.55 * max(h_yc_b + a_yc_b, 0.2) + 0.45 * mult["ref_yc"]) / max(h_yc_b + a_yc_b, 0.2)
-        h_yc_b, a_yc_b = h_yc_b * sc, a_yc_b * sc
+    h_fls_own = rate_pg(hc, ("fouls_committed", "fls"), h_mp, 0.0, 4.0, 24.0)
+    a_fls_own = rate_pg(ac, ("fouls_committed", "fls"), a_mp, 0.0, 4.0, 24.0)
+    h_fld_own = rate_pg(hc, ("fouls_suffered", "fld"), h_mp, 0.0, 4.0, 24.0)
+    a_fld_own = rate_pg(ac, ("fouls_suffered", "fld"), a_mp, 0.0, 4.0, 24.0)
+    h_vs_fls = rate_pg(hvs, ("fouls_committed", "fls"), h_vs_mp, 0.0, 4.0, 24.0)
+    a_vs_fls = rate_pg(avs, ("fouls_committed", "fls"), a_vs_mp, 0.0, 4.0, 24.0)
 
-    def ck_side(own_r, vs_r, mp, fallback=5.0):
-        own_pg = p_metric(own_r, ("corners", "ck")) / max(mp, 1.0) if own_r else 0.0
-        conc_pg = p_metric(vs_r, ("corners", "ck", "corners_conceded")) / max(to_float(vs_r.get("matches"), mp), 1.0) if vs_r else 0.0
-        val = ((own_pg + conc_pg) / 2) if (own_pg and conc_pg) else (own_pg or conc_pg or fallback)
-        return max(1.5, min(10.0, val))
+    h_opp_drawn = (a_fld_own * 0.55 + a_vs_fls * 0.45) if (a_fld_own > 0 and a_vs_fls > 0) else (a_fld_own or a_vs_fls or 12.0)
+    a_opp_drawn = (h_fld_own * 0.55 + h_vs_fls * 0.45) if (h_fld_own > 0 and h_vs_fls > 0) else (h_fld_own or h_vs_fls or 12.0)
+    h_fls = round(cross_volume(h_fls_own, h_opp_drawn, 12.0, 5.0, 22.0) * mult["fouls"], 1)
+    a_fls = round(cross_volume(a_fls_own, a_opp_drawn, 12.0, 5.0, 22.0) * mult["fouls"], 1)
 
-    h_ck, a_ck = ck_side(hc, hvs, h_mp), ck_side(ac, avs, a_mp)
+    h_yc_own = rate_pg(hc, ("yellow_cards", "crdy"), h_mp, 0.0, 0.2, 5.5)
+    a_yc_own = rate_pg(ac, ("yellow_cards", "crdy"), a_mp, 0.0, 0.2, 5.5)
+    h_yc_b = (h_yc_own * 0.65 + (h_opp_drawn * 0.165) * 0.35) if h_yc_own > 0 else (h_fls * 0.165)
+    a_yc_b = (a_yc_own * 0.65 + (a_opp_drawn * 0.175) * 0.35) if a_yc_own > 0 else (a_fls * 0.175)
+    ref_yc_mult = (mult["ref_yc"] / 4.2) if mult.get("ref_yc") else mult["cards"]
+    h_yc_b *= max(0.70, min(1.50, ref_yc_mult))
+    a_yc_b *= max(0.70, min(1.50, ref_yc_mult))
+
+    h_ck_own = rate_pg(hc, ("corners", "ck"), h_mp, 0.0, 1.0, 12.0)
+    a_ck_own = rate_pg(ac, ("corners", "ck"), a_mp, 0.0, 1.0, 12.0)
+    h_ck_conc = rate_pg(hvs, ("corners", "ck", "corners_conceded"), h_vs_mp, 0.0, 1.0, 12.0)
+    a_ck_conc = rate_pg(avs, ("corners", "ck", "corners_conceded"), a_vs_mp, 0.0, 1.0, 12.0)
+    h_ck = round(cross_volume(h_ck_own, a_ck_conc, 4.2 + max(0.0, h_sh - 11.0) * 0.18, 1.5, 10.5), 2)
+    a_ck = round(cross_volume(a_ck_own, h_ck_conc, 3.8 + max(0.0, a_sh - 10.5) * 0.18, 1.5, 10.0), 2)
     tot_ck = round(h_ck + a_ck, 2)
 
     p_rows, d_rows = [], []
@@ -795,35 +845,39 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                 opp = [o for o in (a_xi if it["ish"] else h_xi) if o["macro"] != "GK"]
                 opp_fls = sum(o["fls_90"] for o in opp) / len(opp) if opp else 1.2
                 opp_fld = sum(o["fld_90"] for o in opp) / len(opp) if opp else 1.2
+                opp_yc = sum(o["yc_90"] for o in opp) / len(opp) if opp else 0.16
                 tg = exp_h if it["ish"] else exp_a
-                min_factor = 0.90 if it["xi"] else max(0.35, min(0.85, ratio))
-                eg = round(min(1.2, it["gol_90"] * max(0.75, min(1.25, tg / 1.35)) * min_factor), 2)
-                ea = round(min(0.9, it["ast_90"] * max(0.75, min(1.25, tg / 1.35)) * min_factor), 2)
-                esh_raw = it["sh_90"] * min_factor
-                esot = round(min(3.5, it["sot_90"] * ((h_sot if it["ish"] else a_sot) / max((h_sot_own if it["ish"] else a_sot_own), 3.5)) * min_factor), 2)
-                efls = round(min(4.5, it["fls_90"] * max(0.75, min(1.35, opp_fld / 1.25)) * min_factor), 2)
-                efld = round(min(5.0, it["fld_90"] * max(0.75, min(1.35, opp_fls / 1.20)) * min_factor), 2)
-                eyc = round(max(0.0, min(1.2, it["yc_90"] * max(0.65, min(1.5, mult["cards"])) * min_factor)), 2)
+                min_factor = 0.92 if it["xi"] else max(0.35, min(0.85, ratio))
+                eg_raw = it["gol_90"] * max(0.75, min(1.30, tg / 1.35)) * min_factor
+                ea = round(min(0.95, it["ast_90"] * max(0.75, min(1.25, tg / 1.35)) * min_factor), 2)
+                esh_raw = it["sh_90"] * ((h_sh if it["ish"] else a_sh) / 11.5) * min_factor
+                esot = round(min(3.8, it["sot_90"] * ((h_sot if it["ish"] else a_sot) / max((h_sot_own if it["ish"] else a_sot_own), 3.5)) * min_factor), 2)
+                efls = round(min(5.0, it["fls_90"] * max(0.75, min(1.40, opp_fld / 1.25)) * min_factor), 2)
+                efld = round(min(5.5, it["fld_90"] * max(0.75, min(1.40, opp_fls / 1.20)) * min_factor), 2)
+                yc_duel = max(0.75, min(1.45, (opp_fld / 1.25) * 0.65 + (opp_yc / 0.18) * 0.35))
+                eyc = round(max(0.0, min(1.25, it["yc_90"] * yc_duel * max(0.65, min(1.5, mult["cards"])) * min_factor)), 2)
                 pyc = round((1.0 - math.exp(-eyc)) * 100.0, 1)
                 temp_rows.append({
-                    "_ish": it["ish"], "_esh_raw": esh_raw,
+                    "_ish": it["ish"], "_esh_raw": esh_raw, "_eg_raw": eg_raw,
                     "Giocatore": it["player"], "Squadra": it["team"], "Macro": it["macro"], "Min %": f"{round(ratio*100,1)}%",
-                    "Gol Attesi": eg, "Assist Attesi": ea, "Tiri Attesi": esh_raw, "SoT Attesi": esot,
+                    "Gol Attesi": eg_raw, "Assist Attesi": ea, "Tiri Attesi": esh_raw, "SoT Attesi": esot,
                     "Falli Commessi Attesi": efls, "Falli Subiti Attesi": efld, "Prob. Giallo (%)": pyc,
                 })
                 if opp and it["macro"] in ("FW", "MF", "CB", "FB"):
-                    mo = max(opp, key=lambda o: o["fls_90"])
+                    mo = max(opp, key=lambda o: (o["fls_90"] + o["fld_90"] * 0.6))
                     d_rows.append({"Duello": f"{it['player']} ({it['pos']}) vs {mo['player']} ({mo['pos']})", "Squadra": it["team"],
                                    "Falli Commessi Attesi": efls, "Falli Subiti Attesi": efld, "Prob. Giallo (%)": pyc})
 
-            home_rows = [r for r in temp_rows if r["_ish"]]
-            away_rows = [r for r in temp_rows if not r["_ish"]]
-            for side_rows, target_sh in ((home_rows, h_sh), (away_rows, a_sh)):
+            for is_h_flag, target_sh, target_g in ((True, h_sh, exp_h), (False, a_sh, exp_a)):
+                side_rows = [r for r in temp_rows if r["_ish"] == is_h_flag]
                 s_sum = sum(r["_esh_raw"] for r in side_rows)
-                scale = min(1.0, (target_sh * 0.85) / s_sum) if s_sum > 0 else 1.0
+                sh_scale = min(1.15, (target_sh * 0.88) / s_sum) if s_sum > 0 else 1.0
+                g_sum = sum(r["_eg_raw"] for r in side_rows)
+                g_scale = max(0.75, min(1.25, target_g / g_sum)) if g_sum > 0 else 1.0
                 for r in side_rows:
-                    clean_r = {k: v for k, v in r.items() if k not in ("_ish", "_esh_raw")}
-                    clean_r["Tiri Attesi"] = round(min(5.5, r["_esh_raw"] * scale), 2)
+                    clean_r = {k: v for k, v in r.items() if not k.startswith("_")}
+                    clean_r["Tiri Attesi"] = round(min(6.5, r["_esh_raw"] * sh_scale), 2)
+                    clean_r["Gol Attesi"] = round(min(1.6, r["_eg_raw"] * (0.65 + 0.35 * g_scale)), 2)
                     p_rows.append(clean_r)
 
     return {
@@ -831,10 +885,10 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
         "p1": round(p1 / tot_p * 100, 1), "px": round(px / tot_p * 100, 1), "p2": round(p2 / tot_p * 100, 1),
         "o25": round(o25 * 100, 1), "btts": round(btts * 100, 1),
         "scores": [{"score": s, "prob": round(pr * 100, 1)} for s, pr in scores[:5]],
-        "h_sh": round(h_sh, 1), "a_sh": round(a_sh, 1), "h_sot": round(h_sot, 1), "a_sot": round(a_sot, 1),
-        "h_fls": round(h_fls, 1), "a_fls": round(a_fls, 1),
+        "h_sh": h_sh, "a_sh": a_sh, "h_sot": h_sot, "a_sot": a_sot,
+        "h_fls": h_fls, "a_fls": a_fls,
         "h_yc": round(max(0.4, min(6.0, h_yc_b)), 2), "a_yc": round(max(0.4, min(6.0, a_yc_b)), 2),
-        "ck": (round(h_ck, 2), round(a_ck, 2), tot_ck), "mult": mult,
+        "ck": (h_ck, a_ck, tot_ck), "mult": mult,
         "players": pd.DataFrame(p_rows), "duels": pd.DataFrame(d_rows),
     }
 
