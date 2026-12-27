@@ -788,14 +788,15 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                     d_rows.append({"Duello": f"{it['player']} ({it['pos']}) vs {mo['player']} ({mo['pos']})", "Squadra": it["team"],
                                    "Falli Commessi Attesi": efls, "Falli Subiti Attesi": efld, "Prob. Giallo (%)": pyc})
 
-            for side_flag, target_sh in ((True, h_sh), (False, a_sh)):
-                side_rows = [r for r in temp_rows if r["_ish"] == side_flag]
+            home_rows = [r for r in temp_rows if r["_ish"]]
+            away_rows = [r for r in temp_rows if not r["_ish"]]
+            for side_rows, target_sh in ((home_rows, h_sh), (away_rows, a_sh)):
                 s_sum = sum(r["_esh_raw"] for r in side_rows)
                 scale = min(1.0, (target_sh * 0.85) / s_sum) if s_sum > 0 else 1.0
                 for r in side_rows:
-                    r["Tiri Attesi"] = round(min(5.5, r["_esh_raw"] * scale), 2)
-                    del r["_ish"], r["_esh_raw"]
-                    p_rows.append(r)
+                    clean_r = {k: v for k, v in r.items() if k not in ("_ish", "_esh_raw")}
+                    clean_r["Tiri Attesi"] = round(min(5.5, r["_esh_raw"] * scale), 2)
+                    p_rows.append(clean_r)
 
     return {
         "exp_h": exp_h, "exp_a": exp_a,
