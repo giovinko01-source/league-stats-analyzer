@@ -199,6 +199,14 @@ def to_float(v, default: float = 0.0) -> float:
     except Exception:
         return default
 
+def is_missing_val(v) -> bool:
+    if v is None:
+        return True
+    if isinstance(v, float) and math.isnan(v):
+        return True
+    s = str(v).strip().lower()
+    return s in ("", "none", "nan", "null", "-")
+
 def clean_num(s: pd.Series) -> pd.Series:
     return s.apply(lambda x: to_float(x, 0.0)).astype(float)
 
@@ -374,6 +382,34 @@ def dedupe_teams_df(df: pd.DataFrame) -> pd.DataFrame:
     w = w.sort_values(["_mp", "_src_rank"], ascending=False).drop_duplicates(subset=["_cid", "_lg"], keep="first")
     return w.drop(columns=["_cid", "_lg", "_mp", "_src_rank"], errors="ignore").reset_index(drop=True)
 
+def merge_players_df(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return df
+    w = norm_league(df)
+    low = {str(c).strip().lower(): c for c in w.columns}
+    pc = next((low[k] for k in ("giocatore", "player", "name", "raw_giocatore") if k in low), None)
+    tc = next((low[k] for k in ("squadra", "team", "squad", "raw_squadra") if k in low), None)
+    if not pc:
+        return w
+    merged_map: dict[tuple[str, str, str], dict] = {}
+    for _, r in w.iterrows():
+        rd = r.to_dict()
+        pname = str(rd.get(pc, "")).strip()
+        if not pname:
+            continue
+        tname = str(rd.get(tc, "")).strip() if tc else ""
+        key = (normalize_league_name(rd.get("league", "Altro")), club_id(tname) or norm_search(tname), norm_search(pname))
+        if key not in merged_map:
+            merged_map[key] = dict(rd)
+        else:
+            prev = merged_map[key]
+            for k, v in rd.items():
+                if is_missing_val(prev.get(k)) and not is_missing_val(v):
+                    prev[k] = v
+                elif k in ("Gls", "Ast", "Sh", "SoT", "Fls", "Fld", "Min", "90s") and to_float(prev.get(k), 0.0) == 0.0 and to_float(v, 0.0) > 0.0:
+                    prev[k] = v
+    return pd.DataFrame(list(merged_map.values())).reset_index(drop=True)
+
 @st.cache_data(show_spinner=False)
 def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty or "team" not in df.columns:
@@ -482,18 +518,32 @@ def p_metric(row: dict, cands: tuple[str, ...]) -> float:
     for c in cands:
         cn = re.sub(r"[^a-z0-9%]+", "", c.strip().lower())
         for k in (cn, f"raw{cn}"):
-            if k in low:
+            if k in low and not is_missing_val(low[k]):
                 v = to_float(low[k], -1.0)
                 if v >= 0:
                     return v
     for c in cands:
         cn = re.sub(r"[^a-z0-9%]+", "", c.strip().lower())
         for k, v in low.items():
-            if k.endswith(f"__{cn}") or k.endswith(cn):
+            if not is_missing_val(v) and (k.endswith(f"__{cn}") or k.endswith(cn)):
                 val = to_float(v, -1.0)
                 if val >= 0:
                     return val
     return 0.0
+
+def p_metric_opt(row: dict, cands: tuple[str, ...]):
+    low = {re.sub(r"[^a-z0-9%]+", "", str(k).strip().lower()): v for k, v in row.items()}
+    for c in cands:
+        cn = re.sub(r"[^a-z0-9%]+", "", c.strip().lower())
+        for k in (cn, f"raw{cn}"):
+            if k in low and not is_missing_val(low[k]):
+                return to_float(low[k], None)
+    for c in cands:
+        cn = re.sub(r"[^a-z0-9%]+", "", c.strip().lower())
+        for k, v in low.items():
+            if not is_missing_val(v) and (k.endswith(f"__{cn}") or k.endswith(cn)):
+                return to_float(v, None)
+    return None
 
 def team_sot_pg(row: dict, mp: float, fallback_shots_pg: float) -> float:
     if not row:
@@ -652,13 +702,14 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
 
     p_rows, d_rows = [], []
     if not p_cst.empty:
-        low = {str(c).strip().lower(): c for c in p_cst.columns}
+        p_merged = merge_players_df(p_cst)
+        low = {str(c).strip().lower(): c for c in p_merged.columns}
         pc = next((low[k] for k in ("giocatore", "player", "name", "raw_giocatore") if k in low), None)
         tc = next((low[k] for k in ("squadra", "team", "squad", "raw_squadra") if k in low), None)
         if pc and tc:
             home_id, away_id = club_id(home), club_id(away)
-            sub_p = p_cst[p_cst[tc].astype(str).apply(lambda t: club_id(t) in {home_id, away_id})]
-            by_key: dict[tuple[str, str], dict] = {}
+            sub_p = p_merged[p_merged[tc].astype(str).apply(lambda t: club_id(t) in {home_id, away_id})]
+            cands = []
             for _, r in sub_p.iterrows():
                 rd = r.to_dict()
                 tid = club_id(str(rd.get(tc, "")).strip())
@@ -672,22 +723,6 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                 if mins <= 0 and n90_raw > 0:
                     mins = n90_raw * 90.0
                 n90 = max(n90_raw or (mins / 90.0), 0.5)
-                key = (tid, norm_search(pname))
-                prev = by_key.get(key)
-                if prev is None:
-                    by_key[key] = {"rd": dict(rd), "pname": pname, "team": team_label, "ish": ish, "_mins": mins, "_n90": n90}
-                else:
-                    merged_rd = dict(prev["rd"]) if prev["_mins"] >= mins else dict(rd)
-                    for k_col, v_col in rd.items():
-                        if to_float(merged_rd.get(k_col), 0.0) == 0.0 and to_float(v_col, 0.0) > 0.0:
-                            merged_rd[k_col] = v_col
-                    best_mins = max(prev["_mins"], mins)
-                    best_n90 = max(prev["_n90"], n90)
-                    by_key[key] = {"rd": merged_rd, "pname": prev["pname"] if prev["_mins"] >= mins else pname, "team": team_label, "ish": ish, "_mins": best_mins, "_n90": best_n90}
-
-            cands = []
-            for item in by_key.values():
-                rd, mins, n90 = item["rd"], item["_mins"], item["_n90"]
                 raw_pos, macro = pos_bucket(rd)
                 gls, ast, sh, sot, fls, fld, crdy = [
                     p_metric(rd, ks) for ks in (
@@ -698,7 +733,7 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                 ]
                 w_gol = 2.5 if n90 >= 3.0 else 4.5
                 cands.append({
-                    "player": item["pname"], "team": item["team"], "ish": item["ish"],
+                    "player": pname, "team": team_label, "ish": ish,
                     "mins": mins, "n90": n90, "pos": raw_pos, "macro": macro,
                     "gol_90": bayes_rate(gls / n90, n90, 0.35 if macro == "FW" else (0.14 if macro == "MF" else 0.04), w_gol),
                     "ast_90": bayes_rate(ast / n90, n90, 0.18 if macro == "MF" else (0.14 if macro == "FW" else 0.06), 4.5),
@@ -777,6 +812,8 @@ with st.sidebar:
         ):
             if not src.empty:
                 safe_save(dedupe_teams_df(src), tbl)
+        if not p_cst.empty:
+            safe_save(merge_players_df(p_cst), "custom_players")
         bump_db(); st.rerun()
     if st.button("🧹 VACUUM DB", use_container_width=True):
         vacuum_database(); bump_db(); st.rerun()
@@ -810,7 +847,8 @@ with st.sidebar:
             nv = merge_teams_cached(pd.concat(agg_vs, ignore_index=True))
             save_dataframe(upsert_league(t_vs_cst, nv), "custom_teams_vs"); safe_save(upsert_league(teams_vs_df, nv), "teams_vs_stats")
         if pl_frames:
-            save_dataframe(upsert_league(p_cst, pd.concat(pl_frames, ignore_index=True)), "custom_players")
+            combined_p = merge_players_df(pd.concat([p_cst] + pl_frames, ignore_index=True))
+            save_dataframe(combined_p, "custom_players")
         bump_db(); st.rerun()
     ref_f = st.file_uploader("Arbitri CSV/XLSX", type=["csv", "xlsx"], key="ref_up")
     if ref_f and st.button("Salva Arbitri", use_container_width=True):
@@ -950,7 +988,7 @@ with tab3:
         lg_opts = ["Tutti"] + (sorted({normalize_league_name(x) for x in src["league"].dropna().astype(str)}) if "league" in src.columns else [])
         lg_p = f_col2.selectbox("Campionato", lg_opts, key="t3_lg")
 
-        w_p = src.copy()
+        w_p = merge_players_df(src)
         if lg_p != "Tutti" and "league" in w_p.columns:
             w_p = w_p[w_p["league"].apply(lambda x: normalize_league_name(x) == lg_p)]
         if q_player.strip():
@@ -960,9 +998,23 @@ with tab3:
             for c in cols_s:
                 mask = mask | w_p[c].astype(str).apply(lambda x: qn in norm_search(x))
             w_p = w_p[mask]
-        cols_show = [c for c in PLAYER_COLS if c in w_p.columns] or list(w_p.columns)
+
+        disp_rows = []
+        for _, r in w_p.head(200).iterrows():
+            rd = r.to_dict()
+            disp_rows.append({
+                "Giocatore": p_metric_opt(rd, ("giocatore", "player", "name")) or rd.get("Giocatore"),
+                "Pos": pos_bucket(rd)[0],
+                "Squadra": rd.get("Squadra") or rd.get("Team") or rd.get("Squad"),
+                "Gls": p_metric_opt(rd, ("gls", "gol", "goals")),
+                "Ast": p_metric_opt(rd, ("ast", "assist")),
+                "Sh": p_metric_opt(rd, ("sh", "tiri", "shots")),
+                "SoT": p_metric_opt(rd, ("sot", "tiri in porta")),
+                "Fls": p_metric_opt(rd, ("fls", "falli commessi")),
+                "Fld": p_metric_opt(rd, ("fld", "falli subiti")),
+            })
         st.caption(f"Risultati: {len(w_p)}")
-        st.dataframe(w_p[cols_show].head(200), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(disp_rows), hide_index=True, use_container_width=True)
 
 with tab4:
     if ref_df.empty:
