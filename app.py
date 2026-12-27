@@ -77,6 +77,7 @@ CLUB_GROUPS = {
     "leverkusen": {"leverkusen", "bayer leverkusen"},
     "bayern": {"bayern", "bayern munich", "bayern munchen", "fc bayern munchen"},
     "verona": {"verona", "hellas verona"},
+    "nottingham": {"nottingham", "nottingham forest", "nottingham forest fc"},
 }
 
 st.session_state.setdefault("db_tick", 0)
@@ -924,15 +925,23 @@ with tab1:
         ch = st.selectbox("Partita in programma", fix_opts, key=f"t1_fix_{lg}")
 
         hk, ak, lk = f"t1_h_{lg}", f"t1_a_{lg}", f"t1_last_{lg}"
-        if ch != "Manuale" and st.session_state.get(lk) != ch:
-            st.session_state[lk] = ch
+        fh, fa = f"_force_h_{lg}", f"_force_a_{lg}"
+        if ch != "Manuale":
             h0, a0 = [x.strip() for x in ch.split(" | ", 1)[1].split(" vs ", 1)]
             ih, ia = find_team_index(t_list, h0), find_team_index(t_list, a0)
             if ia == ih and len(t_list) > 1:
                 ia = (ih + 1) % len(t_list)
-            st.session_state[hk], st.session_state[ak] = t_list[ih], t_list[ia]
-        elif ch == "Manuale":
+            if st.session_state.get(lk) != ch:
+                st.session_state[lk] = ch
+                st.session_state[fh] = t_list[ih]
+                st.session_state[fa] = t_list[ia]
+        else:
             st.session_state[lk] = "Manuale"
+
+        if fh in st.session_state:
+            st.session_state[hk] = st.session_state.pop(fh)
+        if fa in st.session_state:
+            st.session_state[ak] = st.session_state.pop(fa)
 
         if st.session_state.get(hk) not in t_list: st.session_state[hk] = t_list[0]
         if st.session_state.get(ak) not in t_list: st.session_state[ak] = t_list[min(1, len(t_list) - 1)]
