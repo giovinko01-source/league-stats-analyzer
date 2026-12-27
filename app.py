@@ -109,15 +109,9 @@ def safe_save(df: pd.DataFrame, name: str):
 
 def clear_all_tables():
     for tbl in (
-        "teams_stats",
-        "teams_vs_stats",
-        "players_stats",
-        "fixtures",
-        "fixtures_history",
-        "custom_players",
-        "custom_teams",
-        "custom_teams_vs",
-        "referees_stats",
+        "teams_stats", "teams_vs_stats", "players_stats",
+        "fixtures", "fixtures_history", "custom_players",
+        "custom_teams", "custom_teams_vs", "referees_stats",
     ):
         safe_save(pd.DataFrame(), tbl)
     try:
@@ -145,22 +139,6 @@ def normalize_league_name(name: str, fallback: str = "Altro") -> str:
     for keys, target in rules:
         if any(k in low for k in keys):
             return target
-    cleaned = re.sub(
-        r"\b(squad|squadre|player|players|giocatori|team|teams|stats|statistiche|falli|gol|goals|tiri|shots|xg|xga|card|cards|gialli|rossi|corner|corners|vs|avversari|concesse|export|fbref|csv|xlsx|xls|html)\b",
-        " ",
-        low,
-    )
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    if cleaned in ("serie a", "seri a", "serie"):
-        return "Serie A"
-    if cleaned in ("premier",):
-        return "Premier League"
-    if cleaned in ("bundes",):
-        return "Bundesliga"
-    if cleaned in ("liga",):
-        return "La Liga"
-    if cleaned in ("ligue",):
-        return "Ligue 1"
     return s
 
 def is_noise_league_label(label: str) -> bool:
@@ -329,15 +307,9 @@ def detect_league(fname: str, sel: str, df: pd.DataFrame) -> str:
         return normalize_league_name(sel)
     fn = fname.lower()
     for pat, lg in (
-        ("champ", "Champions League"),
-        ("ucl", "Champions League"),
-        ("eredivisie", "Eredivisie"),
-        ("serie", "Serie A"),
-        ("seri_a", "Serie A"),
-        ("premier", "Premier League"),
-        ("liga", "La Liga"),
-        ("bundes", "Bundesliga"),
-        ("ligue", "Ligue 1"),
+        ("champ", "Champions League"), ("ucl", "Champions League"), ("eredivisie", "Eredivisie"),
+        ("serie", "Serie A"), ("seri_a", "Serie A"), ("premier", "Premier League"),
+        ("liga", "La Liga"), ("bundes", "Bundesliga"), ("ligue", "Ligue 1"),
     ):
         if pat in fn:
             return lg
@@ -406,10 +378,7 @@ def norm_teams_tbl(df: pd.DataFrame, league: str, is_opp: bool = False) -> pd.Da
     tc = next((low[k] for k in ("squadra", "team", "squad", "club", "home_team") if k in low), None)
     if not tc:
         return pd.DataFrame()
-    out = pd.DataFrame({
-        "team": df[tc].apply(lambda v: normalize_fbref_team_name(v, strip_vs=is_opp)),
-        "league": league,
-    })
+    out = pd.DataFrame({"team": df[tc].apply(lambda v: normalize_fbref_team_name(v, strip_vs=is_opp)), "league": league})
     mapping = {
         "matches": ("mp", "pg", "partite", "matches"), "W": ("w", "v"), "D": ("d", "p"), "L": ("l", "s"),
         "Pts": ("pts", "pt"), "GD": ("gd", "dr"), "gf": ("gls", "gf", "gol fatti"), "ga": ("gs", "ga", "gol subiti"),
@@ -467,22 +436,14 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.Da
         return merge_teams_cached(c)
     if c.empty:
         return merge_teams_cached(a)
-
     num_cols = [col for col in ["matches","W","D","L","Pts","GD","gf","ga","xg","xga","shots","shots_conceded","sot","fouls_committed","fouls_suffered","corners","corners_conceded","yellow_cards","assists","raw_SoT%","raw_SoT/90","raw_G/SoT"] if col in set(a.columns) | set(c.columns)]
     for df_x in (a, c):
         df_x["_cid"] = df_x["team"].astype(str).apply(club_id)
         for col in num_cols:
             if col in df_x.columns:
                 df_x[col] = clean_num(df_x[col])
-
-    c_map = {}
-    for _, r in c.iterrows():
-        key = (r["_cid"] or norm_search(r["team"]), r["league"])
-        c_map[key] = r.to_dict()
-
-    merged_rows = []
-    seen_keys = set()
-
+    c_map = {(r["_cid"] or norm_search(r["team"]), r["league"]): r.to_dict() for _, r in c.iterrows()}
+    merged_rows, seen_keys = [], set()
     for _, ar in a.iterrows():
         ad = ar.to_dict()
         key = (ad["_cid"] or norm_search(ad["team"]), ad["league"])
@@ -491,36 +452,25 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.Da
         row = dict(ad)
         row["fonte"] = "API + CSV" if cd else "API"
         for k, v in cd.items():
-            if k in ("_cid", "league", "team"):
-                continue
+            if k in ("_cid", "league", "team"): continue
             if k in num_cols:
-                cv = to_float(v, 0.0)
-                av = to_float(row.get(k), 0.0)
-                if cv != 0.0:
-                    row[k] = cv
-                elif k not in row:
-                    row[k] = av
-            else:
-                if str(v or "").strip() not in ("", "nan", "None"):
-                    row[k] = v
+                cv, av = to_float(v, 0.0), to_float(row.get(k), 0.0)
+                if cv != 0.0: row[k] = cv
+                elif k not in row: row[k] = av
+            elif str(v or "").strip() not in ("", "nan", "None"):
+                row[k] = v
         merged_rows.append(row)
-
     for key, cd in c_map.items():
-        if key in seen_keys:
-            continue
-        row = dict(cd)
-        row["fonte"] = "CSV"
-        merged_rows.append(row)
-
+        if key not in seen_keys:
+            row = dict(cd); row["fonte"] = "CSV"
+            merged_rows.append(row)
     out = pd.DataFrame(merged_rows).drop(columns=["_cid"], errors="ignore")
     return out.loc[:, ~out.columns.duplicated(keep="last")].reset_index(drop=True)
 
 def find_team_row(df: pd.DataFrame, name: str) -> dict:
-    if df.empty or "team" not in df.columns:
-        return {}
+    if df.empty or "team" not in df.columns: return {}
     for _, r in df.iterrows():
-        if teams_match(str(r.get("team", "")), name):
-            return r.to_dict()
+        if teams_match(str(r.get("team", "")), name): return r.to_dict()
     return {}
 
 def p_metric(row: dict, cands: tuple[str, ...]) -> float:
@@ -529,23 +479,18 @@ def p_metric(row: dict, cands: tuple[str, ...]) -> float:
         for k in (c.lower(), f"raw_{c.lower()}"):
             if k in low:
                 v = to_float(low[k], -1.0)
-                if v >= 0:
-                    return v
+                if v >= 0: return v
     return 0.0
 
 def team_sot_pg(row: dict, mp: float, fallback_shots_pg: float) -> float:
-    if not row:
-        return fallback_shots_pg * 0.34
+    if not row: return fallback_shots_pg * 0.34
     sot_90 = p_metric(row, ("sot/90",))
-    if sot_90 > 0:
-        return sot_90
+    if sot_90 > 0: return sot_90
     sot_tot = p_metric(row, ("sot", "tiri in porta"))
-    if sot_tot > 0:
-        return sot_tot / max(mp, 1.0)
+    if sot_tot > 0: return sot_tot / max(mp, 1.0)
     sot_pct = p_metric(row, ("sot%",))
     sh_pg = p_metric(row, ("shots", "sh")) / max(mp, 1.0)
-    if sot_pct > 0 and sh_pg > 0:
-        return sh_pg * (sot_pct / 100.0)
+    if sot_pct > 0 and sh_pg > 0: return sh_pg * (sot_pct / 100.0)
     return (sh_pg or fallback_shots_pg) * 0.34
 
 def pos_bucket(row: dict) -> tuple[str, str]:
@@ -573,19 +518,27 @@ def pick_xi(cands: list[dict], side: str) -> list[dict]:
     take(("FW", "MF", "CB", "FB"), max(0, 11 - len(sel)))
     return sel[:11]
 
-def upcoming_fixtures(df: pd.DataFrame, league: str, limit: int = 15) -> pd.DataFrame:
-    if df.empty or "league" not in df.columns:
-        return pd.DataFrame()
+def upcoming_fixtures(df: pd.DataFrame, league: str, limit: int = 15) -> tuple[pd.DataFrame, bool]:
+    if df.empty or "league" not in df.columns or not {"home_team", "away_team"}.issubset(df.columns):
+        return pd.DataFrame(), False
     target = normalize_league_name(league)
     w = df[df["league"].apply(lambda v: normalize_league_name(v) == target)].copy()
+    if w.empty:
+        return pd.DataFrame(), False
+    fut_mask = pd.Series(False, index=w.index)
     if "status" in w.columns:
         st_u = w["status"].astype(str).str.strip().str.upper()
-        w = w[st_u.isin(UPCOMING_ST) | (~st_u.isin(FINISHED_ST) & ~st_u.isin({"", "NAN"}))]
-    if "date" in w.columns and not w.empty:
-        w["_dt"] = pd.to_datetime(w["date"], errors="coerce", utc=True)
-        fut = w[w["_dt"] >= pd.Timestamp.now(tz="UTC").floor("D") - pd.Timedelta(hours=4)]
-        w = (fut if not fut.empty else w).sort_values("_dt", na_position="last").drop(columns=["_dt"])
-    return w.head(limit).reset_index(drop=True)
+        fut_mask = st_u.isin(UPCOMING_ST) | (~st_u.isin(FINISHED_ST) & ~st_u.isin({"", "NAN"}))
+    if "date" in w.columns:
+        dt = pd.to_datetime(w["date"], errors="coerce", utc=True)
+        w["_dt"] = dt
+        date_fut = dt >= (pd.Timestamp.now(tz="UTC").floor("D") - pd.Timedelta(hours=6))
+        fut_w = w[fut_mask | date_fut].sort_values("_dt", na_position="last").drop(columns=["_dt"])
+        if not fut_w.empty:
+            return fut_w.head(limit).reset_index(drop=True), True
+        hist_w = w.sort_values("_dt", ascending=False, na_position="last").drop(columns=["_dt"])
+        return hist_w.head(limit).reset_index(drop=True), False
+    return w.head(limit).reset_index(drop=True), False
 
 def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataFrame, fix_df: pd.DataFrame) -> dict:
     out = {"cards": 1.0, "fouls": 1.0, "h_fat": 1.0, "a_fat": 1.0, "h_rest": None, "a_rest": None,
@@ -679,8 +632,7 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     def ck_side(own_r, vs_r, mp, fallback=5.0):
         own_pg = p_metric(own_r, ("corners", "ck")) / max(mp, 1.0) if own_r else 0.0
         conc_pg = p_metric(vs_r, ("corners", "ck", "corners_conceded")) / max(to_float(vs_r.get("matches"), mp), 1.0) if vs_r else 0.0
-        if own_pg and conc_pg:
-            return (own_pg + conc_pg) / 2
+        if own_pg and conc_pg: return (own_pg + conc_pg) / 2
         return own_pg or conc_pg or fallback
 
     h_ck, a_ck = ck_side(hc, hvs, h_mp), ck_side(ac, avs, a_mp)
@@ -697,22 +649,16 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
             cands = []
             for _, r in sub_p.iterrows():
                 rd = r.to_dict()
-                tval = str(rd.get(tc, "")).strip()
-                tid = club_id(tval)
-                if tid == home_id:
-                    ish, team_label = True, home
-                elif tid == away_id:
-                    ish, team_label = False, away
-                else:
-                    continue
+                tid = club_id(str(rd.get(tc, "")).strip())
+                if tid == home_id: ish, team_label = True, home
+                elif tid == away_id: ish, team_label = False, away
+                else: continue
                 mins = p_metric(rd, ("min", "minuti", "minutes")) or p_metric(rd, ("90s",)) * 90.0
                 n90 = max(p_metric(rd, ("90s",)) or mins / 90.0, 0.5)
                 raw_pos, macro = pos_bucket(rd)
                 gls, ast, sh, sot, fls, fld, crdy = [p_metric(rd, ks) for ks in (("gls","gol"),("ast","assist"),("sh","tiri"),("sot","tiri in porta"),("fls","falli commessi"),("fld","falli subiti"),("crdy","gialli","yc"))]
                 cands.append({
-                    "player": str(rd[pc]).strip(), "team": team_label, "ish": ish,
-                    "mins": mins, "n90": n90, "pos": raw_pos, "macro": macro,
-                    "gls": gls, "ast": ast, "sh": sh, "sot": sot, "fls": fls, "fld": fld, "crdy": crdy,
+                    "player": str(rd[pc]).strip(), "team": team_label, "ish": ish, "mins": mins, "n90": n90, "pos": raw_pos, "macro": macro,
                     "gol_90": bayes_rate(gls / n90, n90, 0.35 if macro=="FW" else (0.14 if macro=="MF" else 0.04)),
                     "ast_90": bayes_rate(ast / n90, n90, 0.18 if macro=="MF" else (0.14 if macro=="FW" else 0.06)),
                     "sh_90": bayes_rate(sh / n90, n90, 2.8 if macro=="FW" else (1.5 if macro=="MF" else 0.5), 5.0),
@@ -727,8 +673,7 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
             for it in cands:
                 it["xi"] = f"{it['player'].lower()}::{it['team'].lower()}" in xi_keys
                 ratio = it["mins"] / max_m
-                if (only_xi and not it["xi"]) or (not only_xi and ratio < min_ratio):
-                    continue
+                if (only_xi and not it["xi"]) or (not only_xi and ratio < min_ratio): continue
                 opp = [o for o in (a_xi if it["ish"] else h_xi) if o["macro"] != "GK"]
                 opp_fls = sum(o["fls_90"] for o in opp) / len(opp) if opp else 1.2
                 opp_fld = sum(o["fld_90"] for o in opp) / len(opp) if opp else 1.2
@@ -755,8 +700,7 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
         "p1": round(p1 / tot_p * 100, 1), "px": round(px / tot_p * 100, 1), "p2": round(p2 / tot_p * 100, 1),
         "o25": round(o25 * 100, 1), "btts": round(btts * 100, 1),
         "scores": [{"score": s, "prob": round(pr * 100, 1)} for s, pr in scores[:5]],
-        "h_sh": round(h_sh, 1), "a_sh": round(a_sh, 1),
-        "h_sot": round(h_sot, 1), "a_sot": round(a_sot, 1),
+        "h_sh": round(h_sh, 1), "a_sh": round(a_sh, 1), "h_sot": round(h_sot, 1), "a_sot": round(a_sot, 1),
         "h_fls": round(h_fls, 1), "a_fls": round(a_fls, 1),
         "h_yc": round(max(0.4, min(6.0, h_yc_b)), 2), "a_yc": round(max(0.4, min(6.0, a_yc_b)), 2),
         "ck": (round(h_ck, 2), round(a_ck, 2), tot_ck), "mult": mult,
@@ -833,14 +777,16 @@ with tab1:
     if len(t_list) < 2:
         st.info(f"Carica almeno 2 squadre per {lg}.")
     else:
-        up_fix = upcoming_fixtures(fix_df, lg)
-        fix_opts = ["Manuale"] + [f"{str(r['date'])[:10]} | {r['home_team']} vs {r['away_team']}" for _, r in up_fix.iterrows()]
+        up_fix, is_future = upcoming_fixtures(fix_df, lg)
+        prefix = "" if is_future else "[Storico] "
+        fix_opts = ["Manuale"] + [f"{prefix}{str(r.get('date', ''))[:10]} | {r['home_team']} vs {r['away_team']}" for _, r in up_fix.iterrows()]
         ch = st.selectbox("Partita in programma", fix_opts, key=f"t1_fix_{lg}")
 
         hk, ak, lk = f"t1_h_{lg}", f"t1_a_{lg}", f"t1_last_{lg}"
         if ch != "Manuale" and st.session_state.get(lk) != ch:
             st.session_state[lk] = ch
-            h0, a0 = [x.strip() for x in ch.split(" | ", 1)[1].split(" vs ", 1)]
+            match_part = ch.split(" | ", 1)[1]
+            h0, a0 = [x.strip() for x in match_part.split(" vs ", 1)]
             ih, ia = find_team_index(t_list, h0), find_team_index(t_list, a0)
             if ia == ih and len(t_list) > 1:
                 ia = (ih + 1) % len(t_list)
