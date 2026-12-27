@@ -164,13 +164,8 @@ def analyze_matchup(
     norm_teams = _ensure_team_matchup_schema(teams_df)
     if norm_teams.empty:
         return {
-            "exp_home": 1.35,
-            "exp_away": 1.05,
-            "prob_1": 45.0,
-            "prob_x": 27.0,
-            "prob_2": 28.0,
-            "over_25": 48.0,
-            "btts": 50.0,
+            "exp_home": 1.35, "exp_away": 1.05, "prob_1": 45.0, "prob_x": 27.0, "prob_2": 28.0,
+            "over_25": 48.0, "btts": 50.0,
             "home": {"home_played": 0.0, "away_played": 0.0},
             "away": {"home_played": 0.0, "away_played": 0.0},
             "top_scorers": pd.DataFrame(),
@@ -196,19 +191,19 @@ def analyze_matchup(
     h_mp = max(_to_float(h_row.get("matches"), 0.0), _to_float(h_row.get("home_played"), 0.0) * 2.0, 1.0)
     a_mp = max(_to_float(a_row.get("matches"), 0.0), _to_float(a_row.get("away_played"), 0.0) * 2.0, 1.0)
 
-    h_gf_pg = (_to_float(h_row.get("home_goals_for"), 0.0) / max(_to_float(h_row.get("home_played"), h_mp / 2.0), 0.5))
+    h_gf_pg = _to_float(h_row.get("home_goals_for"), 0.0) / max(_to_float(h_row.get("home_played"), h_mp / 2.0), 0.5)
     if h_gf_pg <= 0:
         h_gf_pg = _to_float(h_row.get("gf"), 0.0) / h_mp
 
-    h_ga_pg = (_to_float(h_row.get("home_goals_against"), 0.0) / max(_to_float(h_row.get("home_played"), h_mp / 2.0), 0.5))
+    h_ga_pg = _to_float(h_row.get("home_goals_against"), 0.0) / max(_to_float(h_row.get("home_played"), h_mp / 2.0), 0.5)
     if h_ga_pg <= 0:
         h_ga_pg = _to_float(h_row.get("ga"), 0.0) / h_mp
 
-    a_gf_pg = (_to_float(a_row.get("away_goals_for"), 0.0) / max(_to_float(a_row.get("away_played"), a_mp / 2.0), 0.5))
+    a_gf_pg = _to_float(a_row.get("away_goals_for"), 0.0) / max(_to_float(a_row.get("away_played"), a_mp / 2.0), 0.5)
     if a_gf_pg <= 0:
         a_gf_pg = _to_float(a_row.get("gf"), 0.0) / a_mp
 
-    a_ga_pg = (_to_float(a_row.get("away_goals_against"), 0.0) / max(_to_float(a_row.get("away_played"), a_mp / 2.0), 0.5))
+    a_ga_pg = _to_float(a_row.get("away_goals_against"), 0.0) / max(_to_float(a_row.get("away_played"), a_mp / 2.0), 0.5)
     if a_ga_pg <= 0:
         a_ga_pg = _to_float(a_row.get("ga"), 0.0) / a_mp
 
@@ -225,16 +220,11 @@ def analyze_matchup(
         pi = _poisson_pmf(i, exp_home)
         for j in range(7):
             pr = pi * _poisson_pmf(j, exp_away)
-            if i > j:
-                p1 += pr
-            elif i == j:
-                px += pr
-            else:
-                p2 += pr
-            if i + j >= 3:
-                over25 += pr
-            if i >= 1 and j >= 1:
-                btts += pr
+            if i > j: p1 += pr
+            elif i == j: px += pr
+            else: p2 += pr
+            if i + j >= 3: over25 += pr
+            if i >= 1 and j >= 1: btts += pr
     tot = max(p1 + px + p2, 1e-9)
 
     top_scorers = pd.DataFrame()
@@ -257,23 +247,11 @@ def analyze_matchup(
             top_scorers = p_work.sort_values("_gls", ascending=False).drop(columns=["_gls"]).head(10)
 
     return {
-        "exp_home": exp_home,
-        "exp_away": exp_away,
-        "prob_1": round((p1 / tot) * 100, 1),
-        "prob_x": round((px / tot) * 100, 1),
-        "prob_2": round((p2 / tot) * 100, 1),
-        "over_25": round(over25 * 100, 1),
-        "btts": round(btts * 100, 1),
-        "home": {
-            "team": home_team,
-            "home_played": _to_float(h_row.get("home_played"), h_mp / 2.0),
-            "away_played": _to_float(h_row.get("away_played"), h_mp / 2.0),
-        },
-        "away": {
-            "team": away_team,
-            "home_played": _to_float(a_row.get("home_played"), a_mp / 2.0),
-            "away_played": _to_float(a_row.get("away_played"), a_mp / 2.0),
-        },
+        "exp_home": exp_home, "exp_away": exp_away,
+        "prob_1": round((p1 / tot) * 100, 1), "prob_x": round((px / tot) * 100, 1), "prob_2": round((p2 / tot) * 100, 1),
+        "over_25": round(over25 * 100, 1), "btts": round(btts * 100, 1),
+        "home": {"team": home_team, "home_played": _to_float(h_row.get("home_played"), h_mp / 2.0), "away_played": _to_float(h_row.get("away_played"), h_mp / 2.0)},
+        "away": {"team": away_team, "home_played": _to_float(a_row.get("home_played"), a_mp / 2.0), "away_played": _to_float(a_row.get("away_played"), a_mp / 2.0)},
         "top_scorers": top_scorers,
     }
 
