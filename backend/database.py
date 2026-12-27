@@ -19,6 +19,13 @@ ALLOWED_TABLES = {
     "custom_teams",
     "custom_teams_vs",
     "referees_stats",
+    "serie_a",
+    "premier_league",
+    "la_liga",
+    "bundesliga",
+    "ligue_1",
+    "eredivisie",
+    "champions_league",
 }
 
 _THREAD_LOCK = threading.Lock()
@@ -27,8 +34,6 @@ _BASE_BACKOFF_SEC = 0.15
 
 
 class _FileLock:
-    """Lock inter-processo leggero via file esclusivo (compatibile Windows/Linux)."""
-
     def __init__(self, target_path: Path, timeout: float = 15.0):
         self.lock_path = Path(f"{target_path}.lock")
         self.timeout = timeout
@@ -123,7 +128,6 @@ def _dedupe_columns_keep_last(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _auto_clean_dataframe(df: pd.DataFrame, table_name: str | None = None) -> pd.DataFrame:
-    """Pulizia automatica: colonne, righe vuote, league, duplicati e tipi SQLite."""
     if df is None or df.empty:
         return pd.DataFrame()
 
@@ -149,6 +153,8 @@ def _auto_clean_dataframe(df: pd.DataFrame, table_name: str | None = None) -> pd
         "teams_vs_stats": ["league", "team"],
         "custom_teams": ["league", "team"],
         "custom_teams_vs": ["league", "team"],
+        "custom_players": ["league", "Squadra", "Giocatore"],
+        "players_stats": ["league", "Squadra", "Giocatore"],
     }
     subset = [c for c in dedup_map.get(table_name or "", []) if c in out.columns]
     if subset:
@@ -215,7 +221,6 @@ def load_dataframe(table_name: str) -> pd.DataFrame:
 
 
 def vacuum_database() -> None:
-    """Compatta il file SQLite e ripulisce i file WAL residui se non in uso."""
     def _vacuum():
         with _FileLock(DB_PATH):
             conn = get_connection()
