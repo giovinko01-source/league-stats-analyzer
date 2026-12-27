@@ -1,1 +1,8 @@
 python-dotenv
+streamlit
+pandas
+numpy
+openpyxl
+request
+lxml
+xlrd
