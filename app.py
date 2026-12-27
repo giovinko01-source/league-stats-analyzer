@@ -104,7 +104,7 @@ CLUB_GROUPS = {
     "hamburg": {"hamburg", "hamburger sv"},
     "frankfurt": {"frankfurt", "ein frankfurt", "eintracht frankfurt", "francoforte"},
     "monchengladbach": {"monchengladbach", "m gladbach", "m'gladbach", "borussia monchengladbach"},
-    "koln": {"koln", "fc koln", "colonia", "cologne"},
+    "koln": {"koln", "fc koln", "1 fc koln", "1. fc koln", "1. fc köln", "colonia", "cologne"},
     # Ligue 1 / UCL
     "psg": {"psg", "paris saint germain", "paris saint-germain", "parigi sg"},
     "lyon": {"lyon", "olympique lyonnais", "lione"},
@@ -140,7 +140,7 @@ CANONICAL_LABELS = {
     "hamburg": "Hamburger SV",
     "frankfurt": "Eintracht Frankfurt",
     "monchengladbach": "Monchengladbach",
-    "koln": "FC Koln",
+    "koln": "1. FC Köln",
     "augsburg": "FC Augsburg",
     "rb_leipzig": "RB Leipzig",
     "stuttgart": "VfB Stuttgart",
@@ -238,6 +238,7 @@ def club_id(raw: str, league: str = "") -> str:
     cleaned = clean_team_raw_name(raw, league)
     s = strip_acc(cleaned.lower()).strip()
     s = re.sub(r"^(eng|es|de|fr|it|pt|nl|be|tr|gr|sk|hr|at|ch|dk|se|no|pl|cz|ro|bg|rs|ua|ru)\s+", "", s)
+    s = re.sub(r"^\d+\.?\s+", "", s)
     s_clean = re.sub(r"\b(fc|cf|sc|ac|as|ss|us|rc|cd|sd|ud|sv|ssc|afc|bfc|calcio|sporting)\b", " ", s)
     s_clean = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9'\s&]", " ", s_clean)).strip()
 
@@ -282,7 +283,15 @@ def find_team_index(options: list[str], target: str, league: str = "") -> int:
     for i, opt in enumerate(options):
         if teams_match(opt, target, league):
             return i
-    return 0
+    t_toks = {t for t in re.sub(r"^\d+\.?\s+", "", norm_search(target)).split() if len(t) > 2}
+    best_i, best_score = 0, 0.0
+    for i, opt in enumerate(options):
+        o_toks = {t for t in re.sub(r"^\d+\.?\s+", "", norm_search(opt)).split() if len(t) > 2}
+        if t_toks and o_toks:
+            score = len(t_toks & o_toks) / min(len(t_toks), len(o_toks))
+            if score > best_score:
+                best_score, best_i = score, i
+    return best_i if best_score >= 0.6 else 0
 
 def unique_league_teams(df: pd.DataFrame, league: str) -> list[str]:
     if df.empty or "team" not in df.columns:
@@ -1116,30 +1125,44 @@ with tab1:
         st.info(f"Carica almeno 2 squadre per {lg}.")
     else:
         up_fix = upcoming_fixtures(fix_df, lg)
-        fix_opts = ["Manuale"] + [f"{str(r['date'])[:10]} | {r['home_team']} vs {r['away_team']}" for _, r in up_fix.iterrows()]
-        ch = st.selectbox("Partita in programma", fix_opts, key=f"t1_fix_{lg}")
+        fix_map: dict[str, tuple[str, str] | None] = {"Manuale": None}
+        fix_opts = ["Manuale"]
+        for _, r in up_fix.iterrows():
+            h_raw = str(r.get("home_team", "")).strip()
+            a_raw = str(r.get("away_team", "")).strip()
+            lbl = f"{str(r.get('date', ''))[:10]} | {h_raw} vs {a_raw}"
+            fix_opts.append(lbl)
+            fix_map[lbl] = (h_raw, a_raw)
 
-        hk, ak, lk = f"t1_h_{lg}", f"t1_a_{lg}", f"t1_last_{lg}"
-        fh, fa = f"_force_h_{lg}", f"_force_a_{lg}"
-        if ch != "Manuale":
-            h0, a0 = [x.strip() for x in ch.split(" | ", 1)[1].split(" vs ", 1)]
-            ih, ia = find_team_index(t_list, h0, lg), find_team_index(t_list, a0, lg)
+        fix_key = f"t1_fix_{lg}"
+        hk, ak = f"t1_h_{lg}", f"t1_a_{lg}"
+        prev_fix_key = f"t1_prev_fix_{lg}"
+
+        def _sync_from_fixture():
+            sel = st.session_state.get(fix_key)
+            pair = fix_map.get(sel)
+            if not pair:
+                return
+            h_raw, a_raw = pair
+            ih = find_team_index(t_list, h_raw, lg)
+            ia = find_team_index(t_list, a_raw, lg)
             if ia == ih and len(t_list) > 1:
                 ia = (ih + 1) % len(t_list)
-            if st.session_state.get(lk) != ch:
-                st.session_state[lk] = ch
-                st.session_state[fh] = t_list[ih]
-                st.session_state[fa] = t_list[ia]
-        else:
-            st.session_state[lk] = "Manuale"
+            st.session_state[hk] = t_list[ih]
+            st.session_state[ak] = t_list[ia]
 
-        if fh in st.session_state:
-            st.session_state[hk] = st.session_state.pop(fh)
-        if fa in st.session_state:
-            st.session_state[ak] = st.session_state.pop(fa)
+        ch = st.selectbox("Partita in programma", fix_opts, key=fix_key, on_change=_sync_from_fixture)
 
-        if st.session_state.get(hk) not in t_list: st.session_state[hk] = t_list[0]
-        if st.session_state.get(ak) not in t_list: st.session_state[ak] = t_list[min(1, len(t_list) - 1)]
+        if ch != "Manuale" and st.session_state.get(prev_fix_key) != ch:
+            st.session_state[prev_fix_key] = ch
+            _sync_from_fixture()
+        elif ch == "Manuale":
+            st.session_state[prev_fix_key] = "Manuale"
+
+        if st.session_state.get(hk) not in t_list:
+            st.session_state[hk] = t_list[0]
+        if st.session_state.get(ak) not in t_list:
+            st.session_state[ak] = t_list[min(1, len(t_list) - 1)]
 
         c1, c2, c3, c4 = st.columns(4)
         h = c1.selectbox("Casa", t_list, key=hk)
@@ -1149,6 +1172,12 @@ with tab1:
         ref = c3.selectbox("Arbitro", ref_opts, key=f"t1_ref_{lg}")
         xi_mode = c4.selectbox("Giocatori", ["Probabile XI", "Tutti sopra soglia"], key=f"t1_xi_{lg}")
         min_r = st.slider("Soglia minuti %", 0, 95, 70, 5, key=f"t1_min_{lg}") / 100.0
+
+        pair = fix_map.get(ch)
+        if pair:
+            h_raw, a_raw = pair
+            if not teams_match(h, h_raw, lg) or not teams_match(a, a_raw, lg):
+                st.caption(f"⚠️ Allineamento parziale con la fixture ({h_raw} vs {a_raw}): verifica i nomi in Classifiche / CLUB_GROUPS.")
 
         if h == a:
             st.warning("Seleziona due squadre diverse per Casa e Trasferta.")
