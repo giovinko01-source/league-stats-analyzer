@@ -1,286 +1,235 @@
 import os
-import time
-import requests
+import re
+from datetime import datetime, timedelta, timezone
 import pandas as pd
-from dotenv import load_dotenv
+import requests
+import streamlit as st
+
 from backend.database import load_dataframe, save_dataframe
 
-load_dotenv()
-
-API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY")
-FOOTBALL_DATA_API_KEY = os.getenv("FOOTBALL_DATA_API_KEY")
-
-API_FOOTBALL_URL = "https://v3.football.api-sports.io"
-FOOTBALL_DATA_URL = "https://api.football-data.org/v4"
-
-UPCOMING_STATUSES = {"NS", "TBD", "SCHEDULED", "TIMED", "NOT STARTED"}
-FINISHED_STATUSES = {"FT", "AET", "PEN", "FINISHED"}
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
 
 LEAGUE_CONFIG = {
-    "Serie A": {"apifb_id": 135, "fd_code": "SA"},
-    "Premier League": {"apifb_id": 39, "fd_code": "PL"},
-    "La Liga": {"apifb_id": 140, "fd_code": "PD"},
-    "Bundesliga": {"apifb_id": 78, "fd_code": "BL1"},
-    "Ligue 1": {"apifb_id": 61, "fd_code": "FL1"},
-    "Eredivisie": {"apifb_id": 88, "fd_code": "DED"},
-    "Champions League": {"apifb_id": 2, "fd_code": "CL"},
+    "Serie A": {"fd": "SA", "api_football": 135, "football_data_org": "SA"},
+    "Premier League": {"fd": "PL", "api_football": 39, "football_data_org": "PL"},
+    "La Liga": {"fd": "PD", "api_football": 140, "football_data_org": "PD"},
+    "Bundesliga": {"fd": "BL1", "api_football": 78, "football_data_org": "BL1"},
+    "Ligue 1": {"fd": "FL1", "api_football": 61, "football_data_org": "FL1"},
+    "Eredivisie": {"fd": "DED", "api_football": 88, "football_data_org": "DED"},
+    "Champions League": {"fd": "CL", "api_football": 2, "football_data_org": "CL"},
+}
+
+DIV_TO_LEAGUE = {
+    "I1": "Serie A",
+    "E0": "Premier League",
+    "SP1": "La Liga",
+    "D1": "Bundesliga",
+    "F1": "Ligue 1",
+    "N1": "Eredivisie",
+    "CL": "Champions League",
+    "UCL": "Champions League",
 }
 
 
-def get_headers(provider: str = "api_football") -> dict:
-    if provider == "api_football":
-        return {"x-apisports-key": API_FOOTBALL_KEY}
-    return {"X-Auth-Token": FOOTBALL_DATA_API_KEY}
+def normalize_league_name(name: str, fallback: str = "Altro") -> str:
+    s = re.sub(r"\s+", " ", str(name or "").strip())
+    if not s or s.lower() in ("none", "nan", "null", "importato"):
+        return fallback
+    low = re.sub(r"[_\-]+", " ", s.lower())
+    low = re.sub(r"\s+", " ", low).strip()
+    if low.upper() in DIV_TO_LEAGUE:
+        return DIV_TO_LEAGUE[low.upper()]
+    rules = (
+        (("champions", "ucl", "uefa champions"), "Champions League"),
+        (("serie a", "seri a", "seriea", "lega serie a"), "Serie A"),
+        (("premier league", "premier", "epl"), "Premier League"),
+        (("bundesliga", "bundes"), "Bundesliga"),
+        (("la liga", "laliga", "primera division", "liga"), "La Liga"),
+        (("ligue 1", "ligue1", "ligue"), "Ligue 1"),
+        (("eredivisie", "ered"), "Eredivisie"),
+    )
+    for keys, target in rules:
+        if any(k in low for k in keys):
+            return target
+    return s
 
 
-def fetch_with_fallback(endpoint_apifb: str, params_apifb: dict, endpoint_fd: str, params_fd: dict | None = None):
-    if API_FOOTBALL_KEY:
+def _get_secret(key: str) -> str:
+    try:
+        if key in st.secrets:
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return str(os.getenv(key, "")).strip()
+
+
+def _current_season_code() -> str:
+    now = datetime.now(timezone.utc)
+    start_year = now.year if now.month >= 7 else now.year - 1
+    y1 = str(start_year)[-2:]
+    y2 = str(start_year + 1)[-2:]
+    return f"{y1}{y2}"
+
+
+def _fetch_football_data_org_fixtures(days_ahead: int = 14) -> pd.DataFrame:
+    token = _get_secret("FOOTBALL_DATA_API_KEY") or _get_secret("FOOTBALL_DATA_TOKEN")
+    if not token:
+        return pd.DataFrame()
+
+    headers = {"X-Auth-Token": token}
+    date_from = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    date_to = (datetime.now(timezone.utc) + timedelta(days=days_ahead)).strftime("%Y-%m-%d")
+    rows = []
+
+    for league_name, cfg in LEAGUE_CONFIG.items():
+        code = cfg["football_data_org"]
+        url = f"https://api.football-data.org/v4/competitions/{code}/matches"
         try:
             resp = requests.get(
-                f"{API_FOOTBALL_URL}{endpoint_apifb}",
-                headers=get_headers("api_football"),
-                params=params_apifb,
-                timeout=15,
+                url,
+                headers=headers,
+                params={"dateFrom": date_from, "dateTo": date_to},
+                timeout=20,
             )
-            if resp.status_code == 200:
-                data = resp.json()
-                if not data.get("errors") and data.get("response"):
-                    return "api_football", data
-        except requests.RequestException as exc:
-            print(f"[DEBUG] Errore di rete API-Football: {exc}")
-
-    if FOOTBALL_DATA_API_KEY:
-        resp = requests.get(
-            f"{FOOTBALL_DATA_URL}{endpoint_fd}",
-            headers=get_headers("football_data"),
-            params=params_fd or {},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        return "football_data", resp.json()
-
-    raise RuntimeError("Nessuna chiave API valida configurata o entrambi gli endpoint hanno fallito.")
-
-
-def fixtures_to_dataframe(provider: str, data: dict, league_name: str) -> pd.DataFrame:
-    rows = []
-    if provider == "api_football":
-        for item in data.get("response", []):
-            fixture = item.get("fixture", {})
-            teams = item.get("teams", {})
-            goals = item.get("goals", {})
-            rows.append({
-                "fixture_id": fixture.get("id"),
-                "date": fixture.get("date"),
-                "league": league_name,
-                "home_team": teams.get("home", {}).get("name"),
-                "away_team": teams.get("away", {}).get("name"),
-                "home_goals": goals.get("home"),
-                "away_goals": goals.get("away"),
-                "status": str(fixture.get("status", {}).get("short") or "").strip().upper(),
-                "source": "api_football",
-            })
-    else:
-        for match in data.get("matches", []):
-            score = match.get("score", {}).get("fullTime", {})
-            rows.append({
-                "fixture_id": match.get("id"),
-                "date": match.get("utcDate"),
-                "league": league_name,
-                "home_team": match.get("homeTeam", {}).get("name"),
-                "away_team": match.get("awayTeam", {}).get("name"),
-                "home_goals": score.get("home"),
-                "away_goals": score.get("away"),
-                "status": str(match.get("status") or "").strip().upper(),
-                "source": "football_data",
-            })
-
-    df = pd.DataFrame(rows)
-    if not df.empty and "date" in df.columns:
-        df["_dt"] = pd.to_datetime(df["date"], errors="coerce", utc=True)
-        df = df.sort_values(by="_dt", ascending=True, na_position="last").drop(columns=["_dt"]).reset_index(drop=True)
-    return df
-
-
-def standings_to_dataframe(provider: str, data: dict, league_name: str) -> pd.DataFrame:
-    rows = []
-    if provider == "api_football":
-        for block in data.get("response", []):
-            league_obj = block.get("league", {})
-            for group in league_obj.get("standings", []):
-                for entry in group:
-                    team = entry.get("team", {})
-                    all_st = entry.get("all", {})
-                    home_st = entry.get("home", {})
-                    away_st = entry.get("away", {})
-                    gf = float(all_st.get("goals", {}).get("for") or 0)
-                    ga = float(all_st.get("goals", {}).get("against") or 0)
-                    mp = int(all_st.get("played") or 0)
-                    rows.append({
-                        "team": team.get("name"),
-                        "league": league_name,
-                        "matches": mp,
-                        "W": int(all_st.get("win") or 0),
-                        "D": int(all_st.get("draw") or 0),
-                        "L": int(all_st.get("lose") or 0),
-                        "Pts": int(entry.get("points") or 0),
-                        "GD": int(entry.get("goalsDiff") or (gf - ga)),
-                        "gf": gf,
-                        "ga": ga,
-                        "home_gf": float(home_st.get("goals", {}).get("for") or 0),
-                        "home_ga": float(home_st.get("goals", {}).get("against") or 0),
-                        "away_gf": float(away_st.get("goals", {}).get("for") or 0),
-                        "away_ga": float(away_st.get("goals", {}).get("against") or 0),
-                        "gf_pg": round(gf / mp, 2) if mp else 0.0,
-                        "ga_pg": round(ga / mp, 2) if mp else 0.0,
-                    })
-    else:
-        for table in data.get("standings", []):
-            if table.get("type") != "TOTAL":
+            if resp.status_code != 200:
                 continue
-            for entry in table.get("table", []):
-                team = entry.get("team", {})
-                mp = int(entry.get("playedGames") or 0)
-                gf = float(entry.get("goalsFor") or 0)
-                ga = float(entry.get("goalsAgainst") or 0)
-                rows.append({
-                    "team": team.get("name"),
-                    "league": league_name,
-                    "matches": mp,
-                    "W": int(entry.get("won") or 0),
-                    "D": int(entry.get("draw") or 0),
-                    "L": int(entry.get("lost") or 0),
-                    "Pts": int(entry.get("points") or 0),
-                    "GD": int(entry.get("goalDifference") or (gf - ga)),
-                    "gf": gf,
-                    "ga": ga,
-                    "gf_pg": round(gf / mp, 2) if mp else 0.0,
-                    "ga_pg": round(ga / mp, 2) if mp else 0.0,
-                })
+            matches = resp.json().get("matches", [])
+            for m in matches:
+                home = (m.get("homeTeam") or {}).get("name") or ""
+                away = (m.get("awayTeam") or {}).get("name") or ""
+                utc_date = str(m.get("utcDate") or "")[:10]
+                status = str(m.get("status") or "SCHEDULED").upper()
+                ft = ((m.get("score") or {}).get("fullTime") or {})
+                if home and away:
+                    rows.append({
+                        "league": league_name,
+                        "date": utc_date,
+                        "home_team": home,
+                        "away_team": away,
+                        "status": status,
+                        "FTHG": ft.get("home"),
+                        "FTAG": ft.get("away"),
+                    })
+        except Exception:
+            continue
+
     return pd.DataFrame(rows)
 
 
-def build_teams_from_fixtures(fixtures_df: pd.DataFrame, league_name: str) -> pd.DataFrame:
-    if fixtures_df is None or fixtures_df.empty:
-        return pd.DataFrame()
-    work = fixtures_df[fixtures_df["status"].isin(FINISHED_STATUSES)].copy()
-    if work.empty:
-        return pd.DataFrame()
-
-    stats: dict[str, dict] = {}
-
-    def _ensure(name: str) -> dict:
-        if name not in stats:
-            stats[name] = {
-                "team": name, "league": league_name, "matches": 0,
-                "W": 0, "D": 0, "L": 0, "Pts": 0, "GD": 0,
-                "gf": 0.0, "ga": 0.0, "home_gf": 0.0, "home_ga": 0.0,
-                "away_gf": 0.0, "away_ga": 0.0,
-            }
-        return stats[name]
-
-    for _, r in work.iterrows():
-        h, a = str(r.get("home_team") or "").strip(), str(r.get("away_team") or "").strip()
-        if not h or not a or pd.isna(r.get("home_goals")) or pd.isna(r.get("away_goals")):
-            continue
-        hg, ag = float(r["home_goals"]), float(r["away_goals"])
-        hs, as_ = _ensure(h), _ensure(a)
-        hs["matches"] += 1
-        as_["matches"] += 1
-        hs["gf"] += hg
-        hs["ga"] += ag
-        hs["home_gf"] += hg
-        hs["home_ga"] += ag
-        as_["gf"] += ag
-        as_["ga"] += hg
-        as_["away_gf"] += ag
-        as_["away_ga"] += hg
-        if hg > ag:
-            hs["W"] += 1; hs["Pts"] += 3; as_["L"] += 1
-        elif hg < ag:
-            as_["W"] += 1; as_["Pts"] += 3; hs["L"] += 1
-        else:
-            hs["D"] += 1; as_["D"] += 1; hs["Pts"] += 1; as_["Pts"] += 1
-
-    rows = []
-    for d in stats.values():
-        mp = d["matches"]
-        d["GD"] = int(d["gf"] - d["ga"])
-        d["gf_pg"] = round(d["gf"] / mp, 2) if mp else 0.0
-        d["ga_pg"] = round(d["ga"] / mp, 2) if mp else 0.0
-        rows.append(d)
-    if not rows:
-        return pd.DataFrame()
-    return pd.DataFrame(rows).sort_values(by=["Pts", "GD", "gf"], ascending=False).reset_index(drop=True)
-
-
-def update_all_data(season: int = 2026):
-    results = {}
-    existing_fixtures = load_dataframe("fixtures")
-    existing_teams = load_dataframe("teams_stats")
-
-    fixtures_by_league: dict[str, pd.DataFrame] = {}
-    if not existing_fixtures.empty and "league" in existing_fixtures.columns:
-        for lg, grp in existing_fixtures.groupby("league"):
-            fixtures_by_league[str(lg).strip()] = grp.reset_index(drop=True)
-
-    teams_by_league: dict[str, pd.DataFrame] = {}
-    if not existing_teams.empty and "league" in existing_teams.columns:
-        for lg, grp in existing_teams.groupby("league"):
-            teams_by_league[str(lg).strip()] = grp.reset_index(drop=True)
+def _fetch_football_data_csv_standings() -> tuple[pd.DataFrame, pd.DataFrame]:
+    season = _current_season_code()
+    fix_frames = []
+    team_rows = []
 
     for league_name, cfg in LEAGUE_CONFIG.items():
-        fix_ok = False
+        code = cfg["fd"]
+        if code == "CL":
+            continue
+        url = f"https://www.football-data.co.uk/mmz4281/{season}/{code}.csv"
         try:
-            provider, data = fetch_with_fallback(
-                endpoint_apifb="/fixtures",
-                params_apifb={"league": cfg["apifb_id"], "season": season},
-                endpoint_fd=f"/competitions/{cfg['fd_code']}/matches",
-                params_fd={"season": season},
-            )
-            df_fix = fixtures_to_dataframe(provider, data, league_name)
-            if not df_fix.empty:
-                safe_tbl = league_name.lower().replace(" ", "_")
-                save_dataframe(df_fix, safe_tbl)
-                fixtures_by_league[league_name] = df_fix
-                fix_ok = True
-                results[league_name] = f"OK ({provider}, {len(df_fix)} match)"
-        except Exception as exc:
-            results[league_name] = f"ERRORE match: {exc}"
-
-        try:
-            st_provider, st_data = fetch_with_fallback(
-                endpoint_apifb="/standings",
-                params_apifb={"league": cfg["apifb_id"], "season": season},
-                endpoint_fd=f"/competitions/{cfg['fd_code']}/standings",
-                params_fd={"season": season},
-            )
-            df_teams = standings_to_dataframe(st_provider, st_data, league_name)
-            if not df_teams.empty:
-                teams_by_league[league_name] = df_teams
-                results[league_name] = results.get(league_name, "") + f" | classifica OK ({len(df_teams)} squadre)"
+            df = pd.read_csv(url)
         except Exception:
-            if fix_ok:
-                derived = build_teams_from_fixtures(fixtures_by_league[league_name], league_name)
-                if not derived.empty:
-                    teams_by_league[league_name] = derived
-                    results[league_name] = results.get(league_name, "") + f" | classifica da match ({len(derived)})"
+            continue
+        if df.empty or not {"HomeTeam", "AwayTeam"}.issubset(df.columns):
+            continue
 
-        time.sleep(6.5)
+        w = df.copy()
+        w["league"] = league_name
+        dt = pd.to_datetime(w["Date"], errors="coerce", dayfirst=True) if "Date" in w.columns else pd.NaT
+        w["date"] = dt.dt.strftime("%Y-%m-%d") if hasattr(dt, "dt") else ""
+        w["status"] = "FT"
+        keep = [
+            c for c in [
+                "league", "date", "HomeTeam", "AwayTeam", "status",
+                "FTHG", "FTAG", "FTR", "HS", "AS", "HST", "AST",
+                "HF", "AF", "HC", "AC", "HY", "AY", "HR", "AR",
+                "AvgH", "AvgD", "AvgA",
+            ]
+            if c in w.columns
+        ]
+        fx = w[keep].rename(columns={"HomeTeam": "home_team", "AwayTeam": "away_team"})
+        fix_frames.append(fx)
 
-    if fixtures_by_league:
-        combined_fix = pd.concat(list(fixtures_by_league.values()), ignore_index=True)
-        if "date" in combined_fix.columns:
-            combined_fix["_dt"] = pd.to_datetime(combined_fix["date"], errors="coerce", utc=True)
-            combined_fix = (
-                combined_fix.sort_values(by="_dt", ascending=True, na_position="last")
-                .drop(columns=["_dt"])
-                .reset_index(drop=True)
-            )
+        teams = sorted(set(w["HomeTeam"].dropna().astype(str)) | set(w["AwayTeam"].dropna().astype(str)))
+        ftr = w["FTR"].astype(str).str.strip().str.upper() if "FTR" in w.columns else pd.Series("", index=w.index)
+        for t in teams:
+            hm = w["HomeTeam"].astype(str) == t
+            am = w["AwayTeam"].astype(str) == t
+            mp = int(hm.sum() + am.sum())
+            if mp == 0:
+                continue
+            wins = int((hm & (ftr == "H")).sum() + (am & (ftr == "A")).sum())
+            draws = int((hm & (ftr == "D")).sum() + (am & (ftr == "D")).sum())
+            losses = mp - wins - draws
+            gf = float(pd.to_numeric(w.loc[hm, "FTHG"], errors="coerce").fillna(0).sum() + pd.to_numeric(w.loc[am, "FTAG"], errors="coerce").fillna(0).sum())
+            ga = float(pd.to_numeric(w.loc[hm, "FTAG"], errors="coerce").fillna(0).sum() + pd.to_numeric(w.loc[am, "FTHG"], errors="coerce").fillna(0).sum())
+            team_rows.append({
+                "team": t,
+                "league": league_name,
+                "matches": mp,
+                "W": wins,
+                "D": draws,
+                "L": losses,
+                "Pts": wins * 3 + draws,
+                "GD": gf - ga,
+                "gf": gf,
+                "ga": ga,
+            })
+
+    fix_df = pd.concat(fix_frames, ignore_index=True) if fix_frames else pd.DataFrame()
+    teams_df = pd.DataFrame(team_rows)
+    return fix_df, teams_df
+
+
+def _safe_load(name: str) -> pd.DataFrame:
+    try:
+        df = load_dataframe(name)
+        return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+    except Exception:
+        return pd.DataFrame()
+
+
+def update_all_data() -> dict:
+    summary = {"fixtures": 0, "teams": 0, "source": "none"}
+
+    fd_fix, fd_teams = _fetch_football_data_csv_standings()
+    api_fix = _fetch_football_data_org_fixtures(days_ahead=14)
+
+    existing_fix = _safe_load("fixtures")
+    if not existing_fix.empty and "league" in existing_fix.columns:
+        existing_fix = existing_fix.copy()
+        existing_fix["league"] = existing_fix["league"].apply(normalize_league_name)
+
+    combined_fix = pd.concat(
+        [d for d in (existing_fix, fd_fix, api_fix) if d is not None and not d.empty],
+        ignore_index=True,
+    )
+    if not combined_fix.empty:
+        combined_fix["league"] = combined_fix["league"].apply(normalize_league_name)
+        dedup_cols = [c for c in ("league", "date", "home_team", "away_team") if c in combined_fix.columns]
+        if dedup_cols:
+            combined_fix = combined_fix.drop_duplicates(dedup_cols, keep="last").reset_index(drop=True)
         save_dataframe(combined_fix, "fixtures")
+        summary["fixtures"] = len(combined_fix)
+        summary["source"] = "football-data+api" if not api_fix.empty else "football-data"
 
-    if teams_by_league:
-        combined_teams = pd.concat(list(teams_by_league.values()), ignore_index=True)
-        save_dataframe(combined_teams, "teams_stats")
+    if not fd_teams.empty:
+        existing_teams = _safe_load("teams_stats")
+        if not existing_teams.empty and "league" in existing_teams.columns:
+            existing_teams = existing_teams.copy()
+            existing_teams["league"] = existing_teams["league"].apply(normalize_league_name)
+        merged_teams = pd.concat(
+            [d for d in (existing_teams, fd_teams) if d is not None and not d.empty],
+            ignore_index=True,
+        )
+        merged_teams["league"] = merged_teams["league"].apply(normalize_league_name)
+        if {"team", "league"}.issubset(merged_teams.columns):
+            merged_teams = merged_teams.drop_duplicates(["team", "league"], keep="last").reset_index(drop=True)
+        save_dataframe(merged_teams, "teams_stats")
+        summary["teams"] = len(merged_teams)
 
-    return results
+    return summary
