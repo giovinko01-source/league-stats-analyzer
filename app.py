@@ -107,16 +107,35 @@ def safe_save(df: pd.DataFrame, name: str):
     except ValueError:
         pass
 
+def clear_all_tables():
+    for tbl in (
+        "teams_stats",
+        "teams_vs_stats",
+        "players_stats",
+        "fixtures",
+        "fixtures_history",
+        "custom_players",
+        "custom_teams",
+        "custom_teams_vs",
+        "referees_stats",
+    ):
+        safe_save(pd.DataFrame(), tbl)
+    try:
+        vacuum_database()
+    except Exception:
+        pass
+
 def normalize_league_name(name: str, fallback: str = "Altro") -> str:
     s = re.sub(r"\s+", " ", str(name or "").strip())
     if not s or s.lower() in ("none", "nan", "null", "importato"):
         return fallback
-    low = s.lower()
-    if low in DIV_MAP:
-        return DIV_MAP[low]
+    low = re.sub(r"[_\-]+", " ", s.lower())
+    low = re.sub(r"\s+", " ", low).strip()
+    if low.upper() in DIV_MAP:
+        return DIV_MAP[low.upper()]
     rules = (
         (("champions", "ucl", "uefa champions"), "Champions League"),
-        (("serie a", "serie_a", "serie-a", "seriea", " Lega Serie A".strip().lower()), "Serie A"),
+        (("serie a", "seri a", "seriea", "lega serie a"), "Serie A"),
         (("premier league", "premier", "epl"), "Premier League"),
         (("bundesliga", "bundes"), "Bundesliga"),
         (("la liga", "laliga", "primera division", "liga"), "La Liga"),
@@ -131,9 +150,8 @@ def normalize_league_name(name: str, fallback: str = "Altro") -> str:
         " ",
         low,
     )
-    cleaned = re.sub(r"[_\-]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    if cleaned in ("serie a", "serie"):
+    if cleaned in ("serie a", "seri a", "serie"):
         return "Serie A"
     if cleaned in ("premier",):
         return "Premier League"
@@ -144,6 +162,13 @@ def normalize_league_name(name: str, fallback: str = "Altro") -> str:
     if cleaned in ("ligue",):
         return "Ligue 1"
     return s
+
+def is_noise_league_label(label: str) -> bool:
+    low = re.sub(r"[_\-]+", " ", str(label or "").lower()).strip()
+    if not low or low in ("altro", "none", "nan", "importato"):
+        return True
+    noise_tokens = ("squad", "falli", "gol", "goals", "tiri", "shots", "avv", "vs", "concesse", "giocatori", "player")
+    return any(tok in low for tok in noise_tokens)
 
 def norm_league(df: pd.DataFrame, fallback: str = "Altro") -> pd.DataFrame:
     if df.empty:
@@ -308,6 +333,7 @@ def detect_league(fname: str, sel: str, df: pd.DataFrame) -> str:
         ("ucl", "Champions League"),
         ("eredivisie", "Eredivisie"),
         ("serie", "Serie A"),
+        ("seri_a", "Serie A"),
         ("premier", "Premier League"),
         ("liga", "La Liga"),
         ("bundes", "Bundesliga"),
@@ -754,13 +780,15 @@ with st.sidebar:
         update_all_data(); bump_db(); st.rerun()
     if st.button("🧹 VACUUM DB", use_container_width=True):
         vacuum_database(); bump_db(); st.rerun()
+    if st.button("🗑️ Svuota DB", use_container_width=True):
+        clear_all_tables(); bump_db(); st.rerun()
     lg_sel = st.selectbox("Campionato file", ["Auto / Dal file"] + CORE_LEAGUES)
     up = st.file_uploader("CSV / XLS / HTML", type=["csv", "xlsx", "xls", "html", "htm"], accept_multiple_files=True)
     if up and st.button("💾 Salva nel DB", use_container_width=True):
         fd_fix, fd_t, agg_t, agg_vs, pl_frames = [], [], [], [], []
         for f in up:
             raw = read_upload(f.name, f.getvalue())
-            lg = detect_league(f.name, lg_sel, raw)
+            lg = normalize_league_name(detect_league(f.name, lg_sel, raw))
             if is_fd_csv(raw):
                 fx, tm = transform_fd(raw, lg)
                 if not fx.empty: fd_fix.append(fx)
@@ -791,7 +819,8 @@ with st.sidebar:
         save_dataframe(read_upload(ref_f.name, ref_f.getvalue()), "referees_stats"); bump_db(); st.rerun()
 
 avail_t = merge_api_and_csv_teams(teams_df, t_cst)
-extra_leagues = sorted(x for x in (avail_t["league"].unique() if not avail_t.empty else []) if x not in CORE_LEAGUES and x != "Altro")
+raw_leagues = {normalize_league_name(x) for x in (avail_t["league"].dropna().unique() if not avail_t.empty else [])}
+extra_leagues = sorted(x for x in raw_leagues if x not in CORE_LEAGUES and not is_noise_league_label(x))
 leagues = CORE_LEAGUES + extra_leagues
 eff_vs = merge_api_and_csv_teams(teams_vs_df, t_vs_cst)
 hist_all = pd.concat([d for d in (hist_df, fix_df) if not d.empty], ignore_index=True) if (not hist_df.empty or not fix_df.empty) else pd.DataFrame()
@@ -800,7 +829,7 @@ tab1, tab2, tab3, tab4 = st.tabs(["⚔️ Incrocio", "📊 Classifiche", "🏃 G
 
 with tab1:
     lg = st.selectbox("Campionato", leagues, key="t1_lg")
-    t_list = sorted(avail_t[avail_t["league"] == lg]["team"].dropna().unique()) if not avail_t.empty else []
+    t_list = sorted(avail_t[avail_t["league"].apply(lambda v: normalize_league_name(v) == lg)]["team"].dropna().unique()) if not avail_t.empty else []
     if len(t_list) < 2:
         st.info(f"Carica almeno 2 squadre per {lg}.")
     else:
@@ -898,7 +927,7 @@ with tab1:
 with tab2:
     lg_c = st.selectbox("Campionato", leagues, key="t2_lg")
     sub_c1, sub_c2 = st.tabs(["Squadre (API + CSV)", "Avversari (vs)"])
-    vt = avail_t[avail_t["league"] == lg_c] if not avail_t.empty else pd.DataFrame()
+    vt = avail_t[avail_t["league"].apply(lambda v: normalize_league_name(v) == lg_c)] if not avail_t.empty else pd.DataFrame()
     if not vt.empty:
         cols_t = [c for c in (["team", "fonte"] + TEAM_COLS[1:]) if c in vt.columns]
         sort_t = [c for c in ("Pts", "GD", "gf") if c in vt.columns]
@@ -906,7 +935,7 @@ with tab2:
         sub_c1.dataframe(vt_show[cols_t], hide_index=True, use_container_width=True)
     else:
         sub_c1.info("Nessun dato squadra disponibile per questo campionato.")
-    vv = eff_vs[eff_vs["league"] == lg_c] if not eff_vs.empty else pd.DataFrame()
+    vv = eff_vs[eff_vs["league"].apply(lambda v: normalize_league_name(v) == lg_c)] if not eff_vs.empty else pd.DataFrame()
     if not vv.empty:
         cols_v = [c for c in (["team", "fonte"] + VS_COLS[1:]) if c in vv.columns]
         sub_c2.dataframe(vv[cols_v], hide_index=True, use_container_width=True)
@@ -920,12 +949,12 @@ with tab3:
     else:
         f_col1, f_col2 = st.columns([2, 1])
         q_player = f_col1.text_input("🔎 Cerca giocatore o squadra", placeholder="Es. Haaland, Yamal, Newcastle...", key="t3_q")
-        lg_opts = ["Tutti"] + (sorted(src["league"].dropna().astype(str).unique()) if "league" in src.columns else [])
+        lg_opts = ["Tutti"] + (sorted({normalize_league_name(x) for x in src["league"].dropna().astype(str) if not is_noise_league_label(x)}) if "league" in src.columns else [])
         lg_p = f_col2.selectbox("Campionato", lg_opts, key="t3_lg")
 
         w_p = src.copy()
         if lg_p != "Tutti" and "league" in w_p.columns:
-            w_p = w_p[w_p["league"].astype(str) == lg_p]
+            w_p = w_p[w_p["league"].apply(lambda v: normalize_league_name(v) == lg_p)]
         if q_player.strip():
             qn = norm_search(q_player)
             cols_s = [c for c in ("Giocatore", "Player", "Squadra", "Team", "Pos") if c in w_p.columns]
