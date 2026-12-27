@@ -445,13 +445,21 @@ def find_team_row(df: pd.DataFrame, name: str) -> dict:
     return {}
 
 def p_metric(row: dict, cands: tuple[str, ...]) -> float:
-    low = {str(k).strip().lower(): v for k, v in row.items()}
+    low = {re.sub(r"[^a-z0-9%]+", "", str(k).strip().lower()): v for k, v in row.items()}
     for c in cands:
-        for k in (c.lower(), f"raw_{c.lower()}"):
+        cn = re.sub(r"[^a-z0-9%]+", "", c.strip().lower())
+        for k in (cn, f"raw{cn}"):
             if k in low:
                 v = to_float(low[k], -1.0)
                 if v >= 0:
                     return v
+    for c in cands:
+        cn = re.sub(r"[^a-z0-9%]+", "", c.strip().lower())
+        for k, v in low.items():
+            if k.endswith(f"__{cn}") or k.endswith(cn):
+                val = to_float(v, -1.0)
+                if val >= 0:
+                    return val
     return 0.0
 
 def team_sot_pg(row: dict, mp: float, fallback_shots_pg: float) -> float:
@@ -470,8 +478,8 @@ def team_sot_pg(row: dict, mp: float, fallback_shots_pg: float) -> float:
     return (sh_pg or fallback_shots_pg) * 0.34
 
 def pos_bucket(row: dict) -> tuple[str, str]:
-    low = {str(k).strip().lower(): v for k, v in row.items()}
-    raw = next((str(low[k]).strip() for k in ("pos", "posizione", "role", "raw_pos") if k in low and str(low[k]).strip().lower() not in ("", "nan", "none", "-")), "MF")
+    low = {re.sub(r"[^a-z0-9%]+", "", str(k).strip().lower()): v for k, v in row.items()}
+    raw = next((str(low[k]).strip() for k in ("pos", "posizione", "role", "rawpos") if k in low and str(low[k]).strip().lower() not in ("", "nan", "none", "-")), "MF")
     u = raw.upper()
     if any(t in u for t in ("FW", "ST", "CF", "ATT")): return raw, "FW"
     if any(t in u for t in ("LB", "RB", "WB", "FB", "TERZ")): return raw, "FB"
@@ -633,8 +641,16 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                 n90 = max(n90_raw or (mins / 90.0), 0.5)
                 key = (tid, norm_search(pname))
                 prev = by_key.get(key)
-                if prev is None or (mins, n90) > (prev["_mins"], prev["_n90"]):
-                    by_key[key] = {"rd": rd, "pname": pname, "team": team_label, "ish": ish, "_mins": mins, "_n90": n90}
+                if prev is None:
+                    by_key[key] = {"rd": dict(rd), "pname": pname, "team": team_label, "ish": ish, "_mins": mins, "_n90": n90}
+                else:
+                    merged_rd = dict(prev["rd"]) if prev["_mins"] >= mins else dict(rd)
+                    for k_col, v_col in rd.items():
+                        if to_float(merged_rd.get(k_col), 0.0) == 0.0 and to_float(v_col, 0.0) > 0.0:
+                            merged_rd[k_col] = v_col
+                    best_mins = max(prev["_mins"], mins)
+                    best_n90 = max(prev["_n90"], n90)
+                    by_key[key] = {"rd": merged_rd, "pname": prev["pname"] if prev["_mins"] >= mins else pname, "team": team_label, "ish": ish, "_mins": best_mins, "_n90": best_n90}
 
             cands = []
             for item in by_key.values():
@@ -642,16 +658,17 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                 raw_pos, macro = pos_bucket(rd)
                 gls, ast, sh, sot, fls, fld, crdy = [
                     p_metric(rd, ks) for ks in (
-                        ("gls", "gol"), ("ast", "assist"), ("sh", "tiri"),
+                        ("gls", "gol", "goals"), ("ast", "assist"), ("sh", "tiri", "shots"),
                         ("sot", "tiri in porta"), ("fls", "falli commessi"),
                         ("fld", "falli subiti"), ("crdy", "gialli", "yc"),
                     )
                 ]
+                w_gol = 2.5 if n90 >= 3.0 else 4.5
                 cands.append({
                     "player": item["pname"], "team": item["team"], "ish": item["ish"],
                     "mins": mins, "n90": n90, "pos": raw_pos, "macro": macro,
-                    "gol_90": bayes_rate(gls / n90, n90, 0.35 if macro == "FW" else (0.14 if macro == "MF" else 0.04)),
-                    "ast_90": bayes_rate(ast / n90, n90, 0.18 if macro == "MF" else (0.14 if macro == "FW" else 0.06)),
+                    "gol_90": bayes_rate(gls / n90, n90, 0.35 if macro == "FW" else (0.14 if macro == "MF" else 0.04), w_gol),
+                    "ast_90": bayes_rate(ast / n90, n90, 0.18 if macro == "MF" else (0.14 if macro == "FW" else 0.06), 4.5),
                     "sh_90": bayes_rate(sh / n90, n90, 2.8 if macro == "FW" else (1.5 if macro == "MF" else 0.5), 5.0),
                     "sot_90": bayes_rate(sot / n90, n90, 1.25 if macro == "FW" else (0.55 if macro == "MF" else 0.18), 5.0),
                     "fls_90": bayes_rate(fls / n90, n90, 1.3 if macro == "MF" else 1.1, 5.0),
@@ -680,7 +697,7 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                 eyc = round(max(0.0, min(1.45, it["yc_90"] * max(0.65, min(1.55, mult["cards"])))), 2)
                 pyc = round((1.0 - math.exp(-eyc)) * 100.0, 1)
                 p_rows.append({
-                    "Giocatore": it["player"], "Squadra": it["team"], "Min %": f"{round(ratio*100,1)}%",
+                    "Giocatore": it["player"], "Squadra": it["team"], "Macro": it["macro"], "Min %": f"{round(ratio*100,1)}%",
                     "Gol Attesi": eg, "Assist Attesi": ea, "Tiri Attesi": esh, "SoT Attesi": esot,
                     "Falli Commessi Attesi": efls, "Falli Subiti Attesi": efld, "Prob. Giallo (%)": pyc,
                 })
@@ -849,7 +866,8 @@ with tab1:
                 if not pdf.empty:
                     st.markdown('<div class="sec-lbl">Giocatori attesi</div>', unsafe_allow_html=True)
                     pt1, pt2, pt3, pt4, pt5, pt6, pt7, pt8 = st.tabs(["⚽ Gol", "🤝 Assist", "🎯 Tiri", "🥅 SoT Attesi", "🟨 Gialli", "🛑 Falli F.", "🩹 Falli S.", "⚔️ Duelli"])
-                    pt1.dataframe(pdf.sort_values("Gol Attesi", ascending=False)[["Giocatore", "Squadra", "Gol Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
+                    gol_df = pdf[(pdf["Macro"] != "CB") | (pdf["Gol Attesi"] >= 0.25)].sort_values("Gol Attesi", ascending=False)
+                    pt1.dataframe(gol_df[["Giocatore", "Squadra", "Gol Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
                     pt2.dataframe(pdf.sort_values("Assist Attesi", ascending=False)[["Giocatore", "Squadra", "Assist Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
                     pt3.dataframe(pdf.sort_values("Tiri Attesi", ascending=False)[["Giocatore", "Squadra", "Tiri Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
                     pt4.dataframe(pdf.sort_values("SoT Attesi", ascending=False)[["Giocatore", "Squadra", "SoT Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
