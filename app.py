@@ -41,16 +41,7 @@ st.markdown("""
 CORE_LEAGUES = ["Serie A", "Premier League", "La Liga", "Bundesliga", "Ligue 1", "Eredivisie", "Champions League"]
 UPCOMING_ST = {"NS", "TBD", "SCHEDULED", "TIMED", "NOT STARTED"}
 FINISHED_ST = {"FT", "AET", "PEN", "FINISHED", "PST", "CANC", "ABD", "AWD", "WO", "LIVE", "1H", "2H", "HT", "ET", "P"}
-DIV_MAP = {
-    "I1": "Serie A",
-    "E0": "Premier League",
-    "SP1": "La Liga",
-    "D1": "Bundesliga",
-    "F1": "Ligue 1",
-    "N1": "Eredivisie",
-    "CL": "Champions League",
-    "UCL": "Champions League",
-}
+DIV_MAP = {"I1": "Serie A", "E0": "Premier League", "SP1": "La Liga", "D1": "Bundesliga", "F1": "Ligue 1", "N1": "Eredivisie"}
 TEAM_COLS = ["team", "matches", "W", "D", "L", "Pts", "GD", "gf", "ga", "shots", "shots_conceded", "fouls_committed", "fouls_suffered", "yellow_cards", "corners", "corners_conceded", "raw_SoT%", "raw_SoT/90", "raw_G/SoT"]
 VS_COLS = ["team", "matches", "gf", "ga", "shots", "shots_conceded", "fouls_committed", "fouls_suffered", "yellow_cards", "corners", "corners_conceded"]
 PLAYER_COLS = ["Giocatore", "Pos", "Squadra", "Gls", "Ast", "Sh", "SoT", "Fls", "Fld"]
@@ -89,6 +80,8 @@ CLUB_GROUPS = {
 }
 
 st.session_state.setdefault("db_tick", 0)
+st.session_state.setdefault("last_api_results", None)
+
 def bump_db():
     st.cache_data.clear()
     st.session_state["db_tick"] += 1
@@ -112,6 +105,8 @@ def clear_all_tables():
         "teams_stats", "teams_vs_stats", "players_stats",
         "fixtures", "fixtures_history", "custom_players",
         "custom_teams", "custom_teams_vs", "referees_stats",
+        "serie_a", "premier_league", "la_liga", "bundesliga",
+        "ligue_1", "eredivisie", "champions_league",
     ):
         safe_save(pd.DataFrame(), tbl)
     try:
@@ -123,8 +118,7 @@ def normalize_league_name(name: str, fallback: str = "Altro") -> str:
     s = re.sub(r"\s+", " ", str(name or "").strip())
     if not s or s.lower() in ("none", "nan", "null", "importato"):
         return fallback
-    low = re.sub(r"[_\-]+", " ", s.lower())
-    low = re.sub(r"\s+", " ", low).strip()
+    low = re.sub(r"[_\-]+", " ", s.lower()).strip()
     if low.upper() in DIV_MAP:
         return DIV_MAP[low.upper()]
     rules = (
@@ -141,20 +135,13 @@ def normalize_league_name(name: str, fallback: str = "Altro") -> str:
             return target
     return s
 
-def is_noise_league_label(label: str) -> bool:
-    low = re.sub(r"[_\-]+", " ", str(label or "").lower()).strip()
-    if not low or low in ("altro", "none", "nan", "importato"):
-        return True
-    noise_tokens = ("squad", "falli", "gol", "goals", "tiri", "shots", "avv", "vs", "concesse", "giocatori", "player")
-    return any(tok in low for tok in noise_tokens)
-
 def norm_league(df: pd.DataFrame, fallback: str = "Altro") -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame()
     out = df.loc[:, ~df.columns.duplicated(keep="last")].copy()
     if "league" not in out.columns:
         out["league"] = fallback
-    out["league"] = out["league"].apply(lambda v: normalize_league_name(v, fallback=fallback))
+    out["league"] = out["league"].fillna("").astype(str).str.strip().replace({"": fallback, "None": fallback, "nan": fallback})
     return out.reset_index(drop=True)
 
 def upsert_league(old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
@@ -289,49 +276,34 @@ def read_upload(name: str, raw: bytes) -> pd.DataFrame:
                     return strip_headers(df)
             except Exception:
                 pass
-    for reader in (
-        lambda b: pd.read_excel(io.BytesIO(b), engine="openpyxl"),
-        lambda b: pd.read_excel(io.BytesIO(b), engine="xlrd"),
-        lambda b: pd.read_html(io.BytesIO(b))[0],
-    ):
-        try:
-            df = reader(raw)
-            if df is not None and not df.empty and df.shape[1] > 1:
-                return strip_headers(df)
-        except Exception:
-            pass
     raise ValueError(f"Impossibile leggere '{name}'.")
 
 def detect_league(fname: str, sel: str, df: pd.DataFrame) -> str:
     if sel and sel != "Auto / Dal file":
-        return normalize_league_name(sel)
-    fn = fname.lower()
-    for pat, lg in (
-        ("champ", "Champions League"), ("ucl", "Champions League"), ("eredivisie", "Eredivisie"),
-        ("serie", "Serie A"), ("seri_a", "Serie A"), ("premier", "Premier League"),
-        ("liga", "La Liga"), ("bundes", "Bundesliga"), ("ligue", "Ligue 1"),
-    ):
-        if pat in fn:
-            return lg
+        return sel
     low = {str(c).strip().lower(): c for c in df.columns}
     for k in ("league", "campionato", "comp"):
         if k in low:
             vals = df[low[k]].dropna().astype(str).str.strip()
             if not vals.empty and vals.iloc[0]:
                 return normalize_league_name(vals.iloc[0])
+    fn = fname.lower()
+    for pat, lg in (("champ", "Champions League"), ("ucl", "Champions League"), ("eredivisie", "Eredivisie"),
+                    ("serie", "Serie A"), ("premier", "Premier League"), ("liga", "La Liga"),
+                    ("bundes", "Bundesliga"), ("ligue", "Ligue 1")):
+        if pat in fn:
+            return lg
     if "div" in low:
         d = str(df[low["div"]].dropna().iloc[0]).strip() if not df[low["div"]].dropna().empty else ""
         if d in DIV_MAP:
             return DIV_MAP[d]
-    cleaned = re.sub(r"\s+", " ", re.sub(r"[_\-]+", " ", fname.rsplit(".", 1)[0])).strip().title() or "Importato"
-    return normalize_league_name(cleaned)
+    return re.sub(r"\s+", " ", re.sub(r"[_\-]+", " ", fname.rsplit(".", 1)[0])).strip().title() or "Importato"
 
 def is_fd_csv(df: pd.DataFrame) -> bool:
     cols = {str(c).strip() for c in df.columns}
     return {"HomeTeam", "AwayTeam"}.issubset(cols) and ({"FTHG", "FTAG"}.issubset(cols) or {"AvgH", "AvgA"}.issubset(cols))
 
 def transform_fd(raw: pd.DataFrame, league: str):
-    league = normalize_league_name(league)
     w = raw.copy()
     low = {str(c).strip().lower(): c for c in w.columns}
     w["league"] = league
@@ -372,13 +344,15 @@ def transform_fd(raw: pd.DataFrame, league: str):
     return fix, pd.DataFrame(rows).sort_values(["Pts", "GD", "gf"], ascending=False).reset_index(drop=True)
 
 def norm_teams_tbl(df: pd.DataFrame, league: str, is_opp: bool = False) -> pd.DataFrame:
-    league = normalize_league_name(league)
     df = strip_headers(df)
     low = {str(c).strip().lower(): c for c in df.columns}
     tc = next((low[k] for k in ("squadra", "team", "squad", "club", "home_team") if k in low), None)
     if not tc:
         return pd.DataFrame()
-    out = pd.DataFrame({"team": df[tc].apply(lambda v: normalize_fbref_team_name(v, strip_vs=is_opp)), "league": league})
+    out = pd.DataFrame({
+        "team": df[tc].apply(lambda v: normalize_fbref_team_name(v, strip_vs=is_opp)),
+        "league": league,
+    })
     mapping = {
         "matches": ("mp", "pg", "partite", "matches"), "W": ("w", "v"), "D": ("d", "p"), "L": ("l", "s"),
         "Pts": ("pts", "pt"), "GD": ("gd", "dr"), "gf": ("gls", "gf", "gol fatti"), "ga": ("gs", "ga", "gol subiti"),
@@ -436,41 +410,53 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.Da
         return merge_teams_cached(c)
     if c.empty:
         return merge_teams_cached(a)
+
     num_cols = [col for col in ["matches","W","D","L","Pts","GD","gf","ga","xg","xga","shots","shots_conceded","sot","fouls_committed","fouls_suffered","corners","corners_conceded","yellow_cards","assists","raw_SoT%","raw_SoT/90","raw_G/SoT"] if col in set(a.columns) | set(c.columns)]
     for df_x in (a, c):
         df_x["_cid"] = df_x["team"].astype(str).apply(club_id)
         for col in num_cols:
             if col in df_x.columns:
                 df_x[col] = clean_num(df_x[col])
-    c_map = {(r["_cid"] or norm_search(r["team"]), r["league"]): r.to_dict() for _, r in c.iterrows()}
+
+    c_map = {(r["_cid"] or norm_search(r["team"]), normalize_league_name(r["league"])): r.to_dict() for _, r in c.iterrows()}
     merged_rows, seen_keys = [], set()
+
     for _, ar in a.iterrows():
         ad = ar.to_dict()
-        key = (ad["_cid"] or norm_search(ad["team"]), ad["league"])
+        key = (ad["_cid"] or norm_search(ad["team"]), normalize_league_name(ad["league"]))
         seen_keys.add(key)
         cd = c_map.get(key, {})
         row = dict(ad)
         row["fonte"] = "API + CSV" if cd else "API"
         for k, v in cd.items():
-            if k in ("_cid", "league", "team"): continue
+            if k in ("_cid", "league", "team"):
+                continue
             if k in num_cols:
                 cv, av = to_float(v, 0.0), to_float(row.get(k), 0.0)
-                if cv != 0.0: row[k] = cv
-                elif k not in row: row[k] = av
+                if cv != 0.0:
+                    row[k] = cv
+                elif k not in row:
+                    row[k] = av
             elif str(v or "").strip() not in ("", "nan", "None"):
                 row[k] = v
         merged_rows.append(row)
+
     for key, cd in c_map.items():
-        if key not in seen_keys:
-            row = dict(cd); row["fonte"] = "CSV"
-            merged_rows.append(row)
+        if key in seen_keys:
+            continue
+        row = dict(cd)
+        row["fonte"] = "CSV"
+        merged_rows.append(row)
+
     out = pd.DataFrame(merged_rows).drop(columns=["_cid"], errors="ignore")
     return out.loc[:, ~out.columns.duplicated(keep="last")].reset_index(drop=True)
 
 def find_team_row(df: pd.DataFrame, name: str) -> dict:
-    if df.empty or "team" not in df.columns: return {}
+    if df.empty or "team" not in df.columns:
+        return {}
     for _, r in df.iterrows():
-        if teams_match(str(r.get("team", "")), name): return r.to_dict()
+        if teams_match(str(r.get("team", "")), name):
+            return r.to_dict()
     return {}
 
 def p_metric(row: dict, cands: tuple[str, ...]) -> float:
@@ -479,18 +465,23 @@ def p_metric(row: dict, cands: tuple[str, ...]) -> float:
         for k in (c.lower(), f"raw_{c.lower()}"):
             if k in low:
                 v = to_float(low[k], -1.0)
-                if v >= 0: return v
+                if v >= 0:
+                    return v
     return 0.0
 
 def team_sot_pg(row: dict, mp: float, fallback_shots_pg: float) -> float:
-    if not row: return fallback_shots_pg * 0.34
+    if not row:
+        return fallback_shots_pg * 0.34
     sot_90 = p_metric(row, ("sot/90",))
-    if sot_90 > 0: return sot_90
+    if sot_90 > 0:
+        return sot_90
     sot_tot = p_metric(row, ("sot", "tiri in porta"))
-    if sot_tot > 0: return sot_tot / max(mp, 1.0)
+    if sot_tot > 0:
+        return sot_tot / max(mp, 1.0)
     sot_pct = p_metric(row, ("sot%",))
     sh_pg = p_metric(row, ("shots", "sh")) / max(mp, 1.0)
-    if sot_pct > 0 and sh_pg > 0: return sh_pg * (sot_pct / 100.0)
+    if sot_pct > 0 and sh_pg > 0:
+        return sh_pg * (sot_pct / 100.0)
     return (sh_pg or fallback_shots_pg) * 0.34
 
 def pos_bucket(row: dict) -> tuple[str, str]:
@@ -519,7 +510,7 @@ def pick_xi(cands: list[dict], side: str) -> list[dict]:
     return sel[:11]
 
 def upcoming_fixtures(df: pd.DataFrame, league: str, limit: int = 15) -> tuple[pd.DataFrame, bool]:
-    if df.empty or "league" not in df.columns or not {"home_team", "away_team"}.issubset(df.columns):
+    if df.empty or "league" not in df.columns:
         return pd.DataFrame(), False
     target = normalize_league_name(league)
     w = df[df["league"].apply(lambda v: normalize_league_name(v) == target)].copy()
@@ -530,14 +521,11 @@ def upcoming_fixtures(df: pd.DataFrame, league: str, limit: int = 15) -> tuple[p
         st_u = w["status"].astype(str).str.strip().str.upper()
         fut_mask = st_u.isin(UPCOMING_ST) | (~st_u.isin(FINISHED_ST) & ~st_u.isin({"", "NAN"}))
     if "date" in w.columns:
-        dt = pd.to_datetime(w["date"], errors="coerce", utc=True)
-        w["_dt"] = dt
-        date_fut = dt >= (pd.Timestamp.now(tz="UTC").floor("D") - pd.Timedelta(hours=6))
-        fut_w = w[fut_mask | date_fut].sort_values("_dt", na_position="last").drop(columns=["_dt"])
-        if not fut_w.empty:
-            return fut_w.head(limit).reset_index(drop=True), True
-        hist_w = w.sort_values("_dt", ascending=False, na_position="last").drop(columns=["_dt"])
-        return hist_w.head(limit).reset_index(drop=True), False
+        w["_dt"] = pd.to_datetime(w["date"], errors="coerce", utc=True)
+        fut = w[fut_mask & (w["_dt"] >= pd.Timestamp.now(tz="UTC").floor("D") - pd.Timedelta(hours=4))]
+        if not fut.empty:
+            return fut.sort_values("_dt", na_position="last").drop(columns=["_dt"]).head(limit).reset_index(drop=True), True
+        return w.sort_values("_dt", ascending=False, na_position="last").drop(columns=["_dt"]).head(limit).reset_index(drop=True), False
     return w.head(limit).reset_index(drop=True), False
 
 def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataFrame, fix_df: pd.DataFrame) -> dict:
@@ -632,7 +620,8 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     def ck_side(own_r, vs_r, mp, fallback=5.0):
         own_pg = p_metric(own_r, ("corners", "ck")) / max(mp, 1.0) if own_r else 0.0
         conc_pg = p_metric(vs_r, ("corners", "ck", "corners_conceded")) / max(to_float(vs_r.get("matches"), mp), 1.0) if vs_r else 0.0
-        if own_pg and conc_pg: return (own_pg + conc_pg) / 2
+        if own_pg and conc_pg:
+            return (own_pg + conc_pg) / 2
         return own_pg or conc_pg or fallback
 
     h_ck, a_ck = ck_side(hc, hvs, h_mp), ck_side(ac, avs, a_mp)
@@ -658,7 +647,8 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                 raw_pos, macro = pos_bucket(rd)
                 gls, ast, sh, sot, fls, fld, crdy = [p_metric(rd, ks) for ks in (("gls","gol"),("ast","assist"),("sh","tiri"),("sot","tiri in porta"),("fls","falli commessi"),("fld","falli subiti"),("crdy","gialli","yc"))]
                 cands.append({
-                    "player": str(rd[pc]).strip(), "team": team_label, "ish": ish, "mins": mins, "n90": n90, "pos": raw_pos, "macro": macro,
+                    "player": str(rd[pc]).strip(), "team": team_label, "ish": ish,
+                    "mins": mins, "n90": n90, "pos": raw_pos, "macro": macro,
                     "gol_90": bayes_rate(gls / n90, n90, 0.35 if macro=="FW" else (0.14 if macro=="MF" else 0.04)),
                     "ast_90": bayes_rate(ast / n90, n90, 0.18 if macro=="MF" else (0.14 if macro=="FW" else 0.06)),
                     "sh_90": bayes_rate(sh / n90, n90, 2.8 if macro=="FW" else (1.5 if macro=="MF" else 0.5), 5.0),
@@ -708,31 +698,33 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     }
 
 tick = st.session_state["db_tick"]
-teams_df = norm_league(load_tbl("teams_stats", tick))
-teams_vs_df = norm_league(load_tbl("teams_vs_stats", tick))
-players_df = norm_league(load_tbl("players_stats", tick))
-fix_df = norm_league(load_tbl("fixtures", tick))
-hist_df = norm_league(load_tbl("fixtures_history", tick))
-p_cst = norm_league(load_tbl("custom_players", tick))
-t_cst = norm_league(load_tbl("custom_teams", tick))
-t_vs_cst = norm_league(load_tbl("custom_teams_vs", tick))
+teams_df, teams_vs_df, players_df = load_tbl("teams_stats", tick), load_tbl("teams_vs_stats", tick), load_tbl("players_stats", tick)
+fix_df, hist_df = load_tbl("fixtures", tick), load_tbl("fixtures_history", tick)
+p_cst, t_cst, t_vs_cst = load_tbl("custom_players", tick), load_tbl("custom_teams", tick), load_tbl("custom_teams_vs", tick)
 ref_df = load_tbl("referees_stats", tick)
 
 with st.sidebar:
     st.header("Dati & Import")
     if st.button("🔄 Aggiorna API", use_container_width=True):
-        update_all_data(); bump_db(); st.rerun()
+        with st.spinner("Aggiornamento API in corso..."):
+            st.session_state["last_api_results"] = update_all_data(season=2026, sleep_seconds=0.5)
+        bump_db()
+        st.rerun()
+    if st.session_state.get("last_api_results"):
+        with st.expander("Esito ultimo Aggiorna API", expanded=True):
+            for k, v in st.session_state["last_api_results"].items():
+                st.caption(f"**{k}:** {v}")
     if st.button("🧹 VACUUM DB", use_container_width=True):
         vacuum_database(); bump_db(); st.rerun()
     if st.button("🗑️ Svuota DB", use_container_width=True):
-        clear_all_tables(); bump_db(); st.rerun()
+        clear_all_tables(); st.session_state["last_api_results"] = None; bump_db(); st.rerun()
     lg_sel = st.selectbox("Campionato file", ["Auto / Dal file"] + CORE_LEAGUES)
     up = st.file_uploader("CSV / XLS / HTML", type=["csv", "xlsx", "xls", "html", "htm"], accept_multiple_files=True)
     if up and st.button("💾 Salva nel DB", use_container_width=True):
         fd_fix, fd_t, agg_t, agg_vs, pl_frames = [], [], [], [], []
         for f in up:
             raw = read_upload(f.name, f.getvalue())
-            lg = normalize_league_name(detect_league(f.name, lg_sel, raw))
+            lg = detect_league(f.name, lg_sel, raw)
             if is_fd_csv(raw):
                 fx, tm = transform_fd(raw, lg)
                 if not fx.empty: fd_fix.append(fx)
@@ -746,7 +738,7 @@ with st.sidebar:
                 if not np.empty:
                     np["league"] = lg; pl_frames.append(np)
         if fd_fix:
-            nh = norm_league(pd.concat(fd_fix, ignore_index=True))
+            nh = pd.concat(fd_fix, ignore_index=True)
             save_dataframe(pd.concat([hist_df, nh], ignore_index=True).drop_duplicates(["league","date","home_team","away_team"], keep="last"), "fixtures_history")
             save_dataframe(pd.concat([fix_df, nh], ignore_index=True).drop_duplicates(["league","date","home_team","away_team"], keep="last"), "fixtures")
         if fd_t + agg_t:
@@ -756,16 +748,15 @@ with st.sidebar:
             nv = merge_teams_cached(pd.concat(agg_vs, ignore_index=True))
             save_dataframe(upsert_league(t_vs_cst, nv), "custom_teams_vs"); safe_save(upsert_league(teams_vs_df, nv), "teams_vs_stats")
         if pl_frames:
-            save_dataframe(upsert_league(p_cst, norm_league(pd.concat(pl_frames, ignore_index=True))), "custom_players")
+            save_dataframe(upsert_league(p_cst, pd.concat(pl_frames, ignore_index=True)), "custom_players")
         bump_db(); st.rerun()
     ref_f = st.file_uploader("Arbitri CSV/XLSX", type=["csv", "xlsx"], key="ref_up")
     if ref_f and st.button("Salva Arbitri", use_container_width=True):
         save_dataframe(read_upload(ref_f.name, ref_f.getvalue()), "referees_stats"); bump_db(); st.rerun()
 
 avail_t = merge_api_and_csv_teams(teams_df, t_cst)
-raw_leagues = {normalize_league_name(x) for x in (avail_t["league"].dropna().unique() if not avail_t.empty else [])}
-extra_leagues = sorted(x for x in raw_leagues if x not in CORE_LEAGUES and not is_noise_league_label(x))
-leagues = CORE_LEAGUES + extra_leagues
+extra_leagues = sorted({normalize_league_name(x) for x in (avail_t["league"].dropna().unique() if not avail_t.empty else [])} - set(CORE_LEAGUES))
+leagues = CORE_LEAGUES + [x for x in extra_leagues if x != "Altro"]
 eff_vs = merge_api_and_csv_teams(teams_vs_df, t_vs_cst)
 hist_all = pd.concat([d for d in (hist_df, fix_df) if not d.empty], ignore_index=True) if (not hist_df.empty or not fix_df.empty) else pd.DataFrame()
 
@@ -779,14 +770,13 @@ with tab1:
     else:
         up_fix, is_future = upcoming_fixtures(fix_df, lg)
         prefix = "" if is_future else "[Storico] "
-        fix_opts = ["Manuale"] + [f"{prefix}{str(r.get('date', ''))[:10]} | {r['home_team']} vs {r['away_team']}" for _, r in up_fix.iterrows()]
+        fix_opts = ["Manuale"] + [f"{prefix}{str(r['date'])[:10]} | {r['home_team']} vs {r['away_team']}" for _, r in up_fix.iterrows()]
         ch = st.selectbox("Partita in programma", fix_opts, key=f"t1_fix_{lg}")
 
         hk, ak, lk = f"t1_h_{lg}", f"t1_a_{lg}", f"t1_last_{lg}"
         if ch != "Manuale" and st.session_state.get(lk) != ch:
             st.session_state[lk] = ch
-            match_part = ch.split(" | ", 1)[1]
-            h0, a0 = [x.strip() for x in match_part.split(" vs ", 1)]
+            h0, a0 = [x.strip() for x in ch.split(" | ", 1)[1].split(" vs ", 1)]
             ih, ia = find_team_index(t_list, h0), find_team_index(t_list, a0)
             if ia == ih and len(t_list) > 1:
                 ia = (ih + 1) % len(t_list)
@@ -895,7 +885,7 @@ with tab3:
     else:
         f_col1, f_col2 = st.columns([2, 1])
         q_player = f_col1.text_input("🔎 Cerca giocatore o squadra", placeholder="Es. Haaland, Yamal, Newcastle...", key="t3_q")
-        lg_opts = ["Tutti"] + (sorted({normalize_league_name(x) for x in src["league"].dropna().astype(str) if not is_noise_league_label(x)}) if "league" in src.columns else [])
+        lg_opts = ["Tutti"] + (sorted({normalize_league_name(x) for x in src["league"].dropna().astype(str)}) if "league" in src.columns else [])
         lg_p = f_col2.selectbox("Campionato", lg_opts, key="t3_lg")
 
         w_p = src.copy()
