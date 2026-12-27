@@ -42,6 +42,10 @@ CORE_LEAGUES = ["Serie A", "Premier League", "La Liga", "Bundesliga", "Ligue 1",
 UPCOMING_ST = {"NS", "TBD", "SCHEDULED", "TIMED", "NOT STARTED"}
 FINISHED_ST = {"FT", "AET", "PEN", "FINISHED", "PST", "CANC", "ABD", "AWD", "WO", "LIVE", "1H", "2H", "HT", "ET", "P"}
 DIV_MAP = {"I1": "Serie A", "E0": "Premier League", "SP1": "La Liga", "D1": "Bundesliga", "F1": "Ligue 1", "N1": "Eredivisie"}
+NOISE_LEAGUE_RE = re.compile(
+    r"\b(squad|falli|fouls|stats|vs|avversari|giocatori|players|arbitri|referees)\b",
+    flags=re.I,
+)
 TEAM_COLS = ["team", "matches", "W", "D", "L", "Pts", "GD", "gf", "ga", "shots", "shots_conceded", "fouls_committed", "fouls_suffered", "yellow_cards", "corners", "corners_conceded", "raw_SoT%", "raw_SoT/90", "raw_G/SoT"]
 VS_COLS = ["team", "matches", "gf", "ga", "shots", "shots_conceded", "fouls_committed", "fouls_suffered", "yellow_cards", "corners", "corners_conceded"]
 
@@ -192,7 +196,7 @@ def normalize_league_name(name: str, fallback: str = "Altro") -> str:
         (("bundesliga", "bundes"), "Bundesliga"),
         (("la liga", "laliga", "primera division", "liga"), "La Liga"),
         (("ligue 1", "ligue1", "ligue"), "Ligue 1"),
-        (("eredivisie", "ered"), "Eredivisie"),
+        (("eredivisie", "erdivise", "ered"), "Eredivisie"),
     )
     for keys, target in rules:
         if any(k in low for k in keys):
@@ -413,8 +417,8 @@ def detect_league(fname: str, sel: str, df: pd.DataFrame) -> str:
                 return normalize_league_name(vals.iloc[0])
     fn = fname.lower()
     for pat, lg in (("champ", "Champions League"), ("ucl", "Champions League"), ("eredivisie", "Eredivisie"),
-                    ("serie", "Serie A"), ("premier", "Premier League"), ("liga", "La Liga"),
-                    ("bundes", "Bundesliga"), ("ligue", "Ligue 1")):
+                    ("erdivise", "Eredivisie"), ("serie", "Serie A"), ("premier", "Premier League"),
+                    ("liga", "La Liga"), ("bundes", "Bundesliga"), ("ligue", "Ligue 1")):
         if pat in fn:
             return lg
     if "div" in low:
@@ -1111,8 +1115,14 @@ with st.sidebar:
         save_dataframe(read_upload(ref_f.name, ref_f.getvalue()), "referees_stats"); bump_db(); st.rerun()
 
 avail_t = merge_api_and_csv_teams(teams_df, t_cst)
-extra_l = sorted({normalize_league_name(x) for x in (avail_t["league"].dropna().unique() if not avail_t.empty else [])} - set(CORE_LEAGUES))
-leagues = CORE_LEAGUES + [x for x in extra_l if x != "Altro"]
+extra_l = sorted({
+    normalize_league_name(x)
+    for x in (avail_t["league"].dropna().unique() if not avail_t.empty else [])
+    if normalize_league_name(x) not in CORE_LEAGUES
+    and normalize_league_name(x) != "Altro"
+    and not NOISE_LEAGUE_RE.search(str(x))
+})
+leagues = CORE_LEAGUES + extra_l
 eff_vs = merge_api_and_csv_teams(teams_vs_df, t_vs_cst)
 hist_all = pd.concat([d for d in (hist_df, fix_df) if not d.empty], ignore_index=True) if (not hist_df.empty or not fix_df.empty) else pd.DataFrame()
 
