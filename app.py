@@ -22,19 +22,57 @@ st.markdown("""
 [data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; font-size: 1.5rem; }
 .match-banner {
     display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-    gap: 8px; padding: 12px 16px; border-radius: 10px;
-    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.10);
-    margin: 6px 0 12px 0;
+    gap: 10px; padding: 14px 18px; border-radius: 12px;
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12);
+    margin: 8px 0 14px 0;
 }
 .sec-lbl {
     font-size: 0.78rem; font-weight: 700; letter-spacing: 0.06em;
-    text-transform: uppercase; opacity: 0.75; margin: 14px 0 6px 0;
+    text-transform: uppercase; opacity: 0.78; margin: 16px 0 8px 0;
 }
 .bar-1x2 {
-    display: flex; height: 30px; border-radius: 8px; overflow: hidden;
-    font-weight: 700; font-size: 0.85rem; color: #fff; margin: 4px 0 12px 0;
+    display: flex; height: 32px; border-radius: 9px; overflow: hidden;
+    font-weight: 700; font-size: 0.85rem; color: #fff; margin: 6px 0 14px 0;
 }
 .bar-1x2 > div { display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+.score-grid {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+    margin: 4px 0 14px 0;
+}
+@media (max-width: 900px) {
+    .score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.score-card {
+    padding: 10px 12px; border-radius: 10px; text-align: center;
+    background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.10);
+}
+.score-rank { font-size: 0.72rem; opacity: 0.65; }
+.score-val { font-size: 1.15rem; font-weight: 800; margin: 2px 0; font-variant-numeric: tabular-nums; }
+.score-prob { font-size: 0.85rem; color: #90caf9; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cmp-table {
+    width: 100%; border-collapse: collapse; margin: 6px 0 14px 0;
+    font-variant-numeric: tabular-nums;
+}
+.cmp-table th {
+    font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em;
+    opacity: 0.7; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,0.12);
+    text-align: left;
+}
+.cmp-table td {
+    padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.06);
+    vertical-align: middle; font-size: 0.92rem;
+}
+.cmp-bar-wrap {
+    display: flex; align-items: center; gap: 8px; min-width: 150px;
+}
+.cmp-bar {
+    flex: 1; height: 8px; border-radius: 999px; overflow: hidden;
+    display: flex; background: rgba(255,255,255,0.08);
+}
+.cmp-bar-h { background: #4caf50; height: 100%; }
+.cmp-bar-a { background: #ef5350; height: 100%; }
+.num-c { text-align: center; font-weight: 700; white-space: nowrap; }
+.num-tot { text-align: right; opacity: 0.8; white-space: nowrap; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -968,9 +1006,9 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     a_ck_own = rate_pg(ac, ("corners", "ck"), a_mp, 0.0, 1.0, 12.0)
     h_ck_conc = rate_pg(hvs, ("corners", "ck", "corners_conceded"), h_vs_mp, 0.0, 1.0, 12.0)
     a_ck_conc = rate_pg(avs, ("corners", "ck", "corners_conceded"), a_vs_mp, 0.0, 1.0, 12.0)
-    h_ck = round(cross_volume(h_ck_own, a_ck_conc, 4.2 + max(0.0, h_sh - 11.0) * 0.18, 1.5, 10.5), 2)
-    a_ck = round(cross_volume(a_ck_own, h_ck_conc, 3.8 + max(0.0, a_sh - 10.5) * 0.18, 1.5, 10.0), 2)
-    tot_ck = round(h_ck + a_ck, 2)
+    h_ck = round(cross_volume(h_ck_own, a_ck_conc, 4.2 + max(0.0, h_sh - 11.0) * 0.18, 1.5, 10.5), 1)
+    a_ck = round(cross_volume(a_ck_own, h_ck_conc, 3.8 + max(0.0, a_sh - 10.5) * 0.18, 1.5, 10.0), 1)
+    tot_ck = round(h_ck + a_ck, 1)
 
     p_rows, d_rows = [], []
     if not p_cst.empty:
@@ -1079,10 +1117,41 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
         "scores": [{"score": s, "prob": round(pr * 100, 1)} for s, pr in scores[:5]],
         "h_sh": h_sh, "a_sh": a_sh, "h_sot": h_sot, "a_sot": a_sot,
         "h_fls": h_fls, "a_fls": a_fls,
-        "h_yc": round(max(0.4, min(6.0, h_yc_b)), 2), "a_yc": round(max(0.4, min(6.0, a_yc_b)), 2),
+        "h_yc": round(max(0.4, min(6.0, h_yc_b)), 1), "a_yc": round(max(0.4, min(6.0, a_yc_b)), 1),
         "ck": (h_ck, a_ck, tot_ck), "mult": mult,
         "players": pd.DataFrame(p_rows), "duels": pd.DataFrame(d_rows),
     }
+
+def render_cmp_table(home: str, away: str, rows: list[tuple[str, float, float, float | None, int]]):
+    body = []
+    for label, hv, av, tot_override, dec in rows:
+        tot_v = (hv + av) if tot_override is None else tot_override
+        denom = max(hv + av, 1e-9)
+        h_pct = hv / denom * 100.0
+        a_pct = av / denom * 100.0
+        fmt_h = f"{hv:.{dec}f}"
+        fmt_a = f"{av:.{dec}f}"
+        fmt_t = f"{tot_v:.{dec}f}"
+        body.append(
+            f"<tr>"
+            f"<td><strong>{label}</strong></td>"
+            f"<td class='num-c'>{fmt_h}</td>"
+            f"<td><div class='cmp-bar-wrap'><div class='cmp-bar'>"
+            f"<div class='cmp-bar-h' style='width:{h_pct:.1f}%'></div>"
+            f"<div class='cmp-bar-a' style='width:{a_pct:.1f}%'></div>"
+            f"</div></div></td>"
+            f"<td class='num-c'>{fmt_a}</td>"
+            f"<td class='num-tot'>{fmt_t}</td>"
+            f"</tr>"
+        )
+    st.markdown(
+        f"<table class='cmp-table'><thead><tr>"
+        f"<th>Metrica</th><th style='text-align:center'>{home}</th>"
+        f"<th>Confronto</th><th style='text-align:center'>{away}</th>"
+        f"<th style='text-align:right'>Totale</th>"
+        f"</tr></thead><tbody>{''.join(body)}</tbody></table>",
+        unsafe_allow_html=True,
+    )
 
 tick = st.session_state["db_tick"]
 teams_df, teams_vs_df, players_df = load_tbl("teams_stats", tick), load_tbl("teams_vs_stats", tick), load_tbl("players_stats", tick)
@@ -1092,7 +1161,7 @@ ref_df = load_tbl("referees_stats", tick)
 
 with st.sidebar:
     st.header("Dati & Import")
-    if st.button("🔄 Aggiorna API", use_container_width=True):
+    if st.button("🔄 Aggiorna API", width="stretch"):
         with st.spinner("Aggiornamento API..."):
             res = update_all_data()
         st.session_state["last_api_res"] = res
@@ -1101,7 +1170,7 @@ with st.sidebar:
         with st.expander("Esito API", expanded=False):
             for k, v in st.session_state["last_api_res"].items():
                 st.caption(f"**{k}:** {v}")
-    if st.button("🧹 Deduplica DB", use_container_width=True):
+    if st.button("🧹 Deduplica DB", width="stretch"):
         for tbl, src in (
             ("teams_stats", teams_df),
             ("custom_teams", t_cst),
@@ -1113,11 +1182,11 @@ with st.sidebar:
         if not p_cst.empty:
             safe_save(merge_players_df(p_cst), "custom_players")
         bump_db(); st.rerun()
-    if st.button("🧹 VACUUM DB", use_container_width=True):
+    if st.button("🧹 VACUUM DB", width="stretch"):
         vacuum_database(); bump_db(); st.rerun()
     lg_sel = st.selectbox("Campionato file", ["Auto / Dal file"] + CORE_LEAGUES)
     up = st.file_uploader("CSV / XLS / HTML", type=["csv", "xlsx", "xls", "html", "htm"], accept_multiple_files=True)
-    if up and st.button("💾 Salva nel DB", use_container_width=True):
+    if up and st.button("💾 Salva nel DB", width="stretch"):
         fd_fix, fd_t, agg_t, agg_vs, pl_frames = [], [], [], [], []
         for f in up:
             raw = read_upload(f.name, f.getvalue())
@@ -1149,7 +1218,7 @@ with st.sidebar:
             save_dataframe(combined_p, "custom_players")
         bump_db(); st.rerun()
     ref_f = st.file_uploader("Arbitri CSV/XLSX", type=["csv", "xlsx"], key="ref_up")
-    if ref_f and st.button("Salva Arbitri", use_container_width=True):
+    if ref_f and st.button("Salva Arbitri", width="stretch"):
         save_dataframe(read_upload(ref_f.name, ref_f.getvalue()), "referees_stats"); bump_db(); st.rerun()
 
 avail_t = merge_api_and_csv_teams(teams_df, t_cst)
@@ -1240,7 +1309,7 @@ with tab1:
                 ref_txt = f"Arbitro: {ref}" if ref != "Nessuno" else "Arbitro: media lega"
                 st.markdown(
                     f'<div class="match-banner"><div><strong>{h}</strong> <span style="opacity:.6">vs</span> <strong>{a}</strong>'
-                    f'<div style="font-size:.85rem;opacity:.78">{ref_txt} · Filtro: {xi_mode}</div></div>'
+                    f'<div style="font-size:.85rem;opacity:.78">{lg} · {ref_txt} · Filtro: {xi_mode}</div></div>'
                     f'<div style="text-align:right"><span style="font-weight:700">{fav_txt}</span><div style="font-size:.85rem;opacity:.78">{pace_txt}</div></div></div>',
                     unsafe_allow_html=True,
                 )
@@ -1259,37 +1328,50 @@ with tab1:
                     unsafe_allow_html=True,
                 )
                 m1, m2, m3, m4 = st.columns(4)
-                m1.metric(f"Gol attesi {h}", hyb["exp_h"])
-                m2.metric(f"Gol attesi {a}", hyb["exp_a"])
+                m1.metric(f"Gol attesi {h}", f"{hyb['exp_h']:.2f}")
+                m2.metric(f"Gol attesi {a}", f"{hyb['exp_a']:.2f}")
                 m3.metric("Over 2.5 (3+ gol)", f"{hyb['o25']}%")
-                m4.metric("Goal / Goal (BTTS)", f"{hyb['btts']}%")
+                m4.metric("Goal", f"{hyb['btts']}%")
 
                 st.markdown('<div class="sec-lbl">Risultati esatti più probabili</div>', unsafe_allow_html=True)
-                sc_cols = st.columns(len(hyb["scores"]))
-                for i, sc in enumerate(hyb["scores"]):
-                    sc_cols[i].metric(f"#{i+1} · {sc['score']}", f"{sc['prob']}%")
+                cards_html = "".join(
+                    f'<div class="score-card"><div class="score-rank">#{i+1}</div>'
+                    f'<div class="score-val">{sc["score"]}</div>'
+                    f'<div class="score-prob">{sc["prob"]}%</div></div>'
+                    for i, sc in enumerate(hyb["scores"])
+                )
+                st.markdown(f'<div class="score-grid">{cards_html}</div>', unsafe_allow_html=True)
 
                 st.markdown('<div class="sec-lbl">Volume di gioco &amp; Disciplina (media match)</div>', unsafe_allow_html=True)
-                t1, t2, t3, t4, t5 = st.columns(5)
-                t1.metric("Tiri totali", f"{hyb['h_sh']} - {hyb['a_sh']}")
-                t2.metric("Tiri in porta", f"{hyb['h_sot']} - {hyb['a_sot']}", f"Tot {round(hyb['h_sot'] + hyb['a_sot'], 1)}")
-                t3.metric("Corner", f"{hyb['ck'][0]} - {hyb['ck'][1]}", f"Tot {hyb['ck'][2]}")
-                t4.metric("Falli", f"{hyb['h_fls']} - {hyb['a_fls']}")
-                t5.metric("Cartellini gialli", f"{hyb['h_yc']} - {hyb['a_yc']}")
+                render_cmp_table(
+                    h, a,
+                    [
+                        ("Tiri totali", hyb["h_sh"], hyb["a_sh"], None, 1),
+                        ("Tiri in porta", hyb["h_sot"], hyb["a_sot"], None, 1),
+                        ("Corner", hyb["ck"][0], hyb["ck"][1], hyb["ck"][2], 1),
+                        ("Falli", hyb["h_fls"], hyb["a_fls"], None, 1),
+                        ("Cartellini gialli", hyb["h_yc"], hyb["a_yc"], None, 1),
+                    ],
+                )
 
                 pdf = hyb["players"]
                 if not pdf.empty:
                     st.markdown('<div class="sec-lbl">Giocatori attesi</div>', unsafe_allow_html=True)
                     pt1, pt2, pt3, pt4, pt5, pt6, pt7, pt8 = st.tabs(["⚽ Gol", "🤝 Assist", "🎯 Tiri", "🥅 SoT Attesi", "🟨 Gialli", "🛑 Falli F.", "🩹 Falli S.", "⚔️ Duelli"])
                     gol_df = pdf[(pdf["Macro"] != "CB") | (pdf["Gol Attesi"] >= 0.25)].sort_values("Gol Attesi", ascending=False)
-                    pt1.dataframe(gol_df[["Giocatore", "Squadra", "Gol Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
-                    pt2.dataframe(pdf.sort_values("Assist Attesi", ascending=False)[["Giocatore", "Squadra", "Assist Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
-                    pt3.dataframe(pdf.sort_values("Tiri Attesi", ascending=False)[["Giocatore", "Squadra", "Tiri Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
-                    pt4.dataframe(pdf.sort_values("SoT Attesi", ascending=False)[["Giocatore", "Squadra", "SoT Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
-                    pt5.dataframe(pdf.sort_values("Prob. Giallo (%)", ascending=False)[["Giocatore", "Squadra", "Prob. Giallo (%)", "Min %"]].head(10), hide_index=True, use_container_width=True)
-                    pt6.dataframe(pdf.sort_values("Falli Commessi Attesi", ascending=False)[["Giocatore", "Squadra", "Falli Commessi Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
-                    pt7.dataframe(pdf.sort_values("Falli Subiti Attesi", ascending=False)[["Giocatore", "Squadra", "Falli Subiti Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
-                    pt8.dataframe(hyb["duels"].head(12), hide_index=True, use_container_width=True)
+                    pt1.dataframe(gol_df[["Giocatore", "Squadra", "Gol Attesi", "Min %"]].head(10), hide_index=True, width="stretch")
+                    pt2.dataframe(pdf.sort_values("Assist Attesi", ascending=False)[["Giocatore", "Squadra", "Assist Attesi", "Min %"]].head(10), hide_index=True, width="stretch")
+                    pt3.dataframe(pdf.sort_values("Tiri Attesi", ascending=False)[["Giocatore", "Squadra", "Tiri Attesi", "Min %"]].head(10), hide_index=True, width="stretch")
+                    pt4.dataframe(pdf.sort_values("SoT Attesi", ascending=False)[["Giocatore", "Squadra", "SoT Attesi", "Min %"]].head(10), hide_index=True, width="stretch")
+                    pt5.dataframe(
+                        pdf.sort_values("Prob. Giallo (%)", ascending=False)[["Giocatore", "Squadra", "Prob. Giallo (%)", "Min %"]].head(10),
+                        hide_index=True,
+                        width="stretch",
+                        column_config={"Prob. Giallo (%)": st.column_config.ProgressColumn("Prob. Giallo (%)", min_value=0, max_value=100, format="%.1f%%")},
+                    )
+                    pt6.dataframe(pdf.sort_values("Falli Commessi Attesi", ascending=False)[["Giocatore", "Squadra", "Falli Commessi Attesi", "Min %"]].head(10), hide_index=True, width="stretch")
+                    pt7.dataframe(pdf.sort_values("Falli Subiti Attesi", ascending=False)[["Giocatore", "Squadra", "Falli Subiti Attesi", "Min %"]].head(10), hide_index=True, width="stretch")
+                    pt8.dataframe(hyb["duels"].head(12), hide_index=True, width="stretch")
                 else:
                     st.caption(f"Nessun giocatore caricato per {lg} su {h} / {a}.")
             except Exception as err:
@@ -1304,13 +1386,13 @@ with tab2:
         cols_t = [c for c in (["team", "fonte"] + TEAM_COLS[1:]) if c in vt.columns]
         sort_t = [c for c in ("Pts", "GD", "gf") if c in vt.columns]
         vt_show = vt.sort_values(sort_t, ascending=False) if sort_t else vt
-        sub_c1.dataframe(vt_show[cols_t], hide_index=True, use_container_width=True)
+        sub_c1.dataframe(vt_show[cols_t], hide_index=True, width="stretch")
     else:
         sub_c1.info("Nessun dato squadra disponibile per questo campionato.")
     vv = dedupe_teams_df(eff_vs[eff_vs["league"].apply(lambda x: normalize_league_name(x) == lg_c)]) if not eff_vs.empty else pd.DataFrame()
     if not vv.empty:
         cols_v = [c for c in (["team", "fonte"] + VS_COLS[1:]) if c in vv.columns]
-        sub_c2.dataframe(vv[cols_v], hide_index=True, use_container_width=True)
+        sub_c2.dataframe(vv[cols_v], hide_index=True, width="stretch")
     else:
         sub_c2.info("Nessun dato avversari (vs) disponibile per questo campionato.")
 
@@ -1351,7 +1433,7 @@ with tab3:
                 "Fld": p_metric_opt(rd, ("fld", "falli subiti")),
             })
         st.caption(f"Risultati: {len(w_p)}")
-        st.dataframe(pd.DataFrame(disp_rows), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(disp_rows), hide_index=True, width="stretch")
 
 with tab4:
     if ref_df.empty:
@@ -1366,4 +1448,4 @@ with tab4:
                 mask = mask | w_r[c].astype(str).apply(lambda x: qn in norm_search(x))
             w_r = w_r[mask]
         st.caption(f"Risultati: {len(w_r)}")
-        st.dataframe(w_r, hide_index=True, use_container_width=True)
+        st.dataframe(w_r, hide_index=True, width="stretch")
