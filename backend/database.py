@@ -6,6 +6,11 @@ import time
 from pathlib import Path
 import pandas as pd
 
+try:
+    import streamlit as st
+except Exception:  # pragma: no cover
+    st = None
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "football_stats.db"
 
@@ -29,8 +34,62 @@ ALLOWED_TABLES = {
 }
 
 _THREAD_LOCK = threading.Lock()
+_PG_INIT_DONE = False
 _DEFAULT_RETRIES = 6
 _BASE_BACKOFF_SEC = 0.15
+
+
+def _get_database_url() -> str | None:
+    if st is not None:
+        try:
+            url = st.secrets.get("DATABASE_URL")
+            if url and str(url).strip():
+                return str(url).strip()
+        except Exception:
+            pass
+    env_url = os.getenv("DATABASE_URL")
+    return env_url.strip() if env_url and env_url.strip() else None
+
+
+def _use_postgres() -> bool:
+    url = _get_database_url()
+    return bool(url and url.startswith(("postgres://", "postgresql://")))
+
+
+def _import_psycopg():
+    try:
+        import psycopg2
+        return psycopg2
+    except ImportError as exc:
+        raise RuntimeError(
+            "DATABASE_URL Postgres configurata ma 'psycopg2-binary' non e' installato. "
+            "Aggiungi 'psycopg2-binary' in requirements.txt."
+        ) from exc
+
+
+def _pg_connect(timeout: float = 30.0):
+    psycopg2 = _import_psycopg()
+    url = _get_database_url()
+    kwargs = {"connect_timeout": int(max(5, timeout))}
+    if "sslmode=" not in (url or ""):
+        kwargs["sslmode"] = "require"
+    return psycopg2.connect(url, **kwargs)
+
+
+def _pg_ensure_table(conn) -> None:
+    global _PG_INIT_DONE
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_tables (
+                table_name TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+    conn.commit()
+    _PG_INIT_DONE = True
 
 
 class _FileLock:
@@ -180,6 +239,34 @@ def save_dataframe(df: pd.DataFrame, table_name: str) -> None:
 
     clean_df = _auto_clean_dataframe(df, table_name=table_name)
 
+    if _use_postgres():
+        with _THREAD_LOCK:
+            conn = _pg_connect()
+            try:
+                if not _PG_INIT_DONE:
+                    _pg_ensure_table(conn)
+                with conn.cursor() as cur:
+                    if clean_df.empty:
+                        cur.execute("DELETE FROM app_tables WHERE table_name = %s", (table_name,))
+                    else:
+                        payload = clean_df.to_json(orient="split", date_format="iso")
+                        cur.execute(
+                            """
+                            INSERT INTO app_tables (table_name, payload_json, updated_at)
+                            VALUES (%s, %s, NOW())
+                            ON CONFLICT (table_name) DO UPDATE
+                            SET payload_json = EXCLUDED.payload_json, updated_at = NOW()
+                            """,
+                            (table_name, payload),
+                        )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        return
+
     def _write():
         with _FileLock(DB_PATH):
             conn = get_connection()
@@ -203,6 +290,22 @@ def load_dataframe(table_name: str) -> pd.DataFrame:
     if table_name not in ALLOWED_TABLES:
         raise ValueError(f"Tabella non consentita: {table_name}")
 
+    if _use_postgres():
+        with _THREAD_LOCK:
+            conn = _pg_connect()
+            try:
+                if not _PG_INIT_DONE:
+                    _pg_ensure_table(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT payload_json FROM app_tables WHERE table_name = %s", (table_name,))
+                    row = cur.fetchone()
+            finally:
+                conn.close()
+        if not row or not row[0]:
+            return pd.DataFrame()
+        df = pd.read_json(json.loads(json.dumps(row[0])), orient="split")
+        return _dedupe_columns_keep_last(df)
+
     def _read():
         conn = get_connection()
         try:
@@ -221,6 +324,9 @@ def load_dataframe(table_name: str) -> pd.DataFrame:
 
 
 def vacuum_database() -> None:
+    if _use_postgres():
+        return
+
     def _vacuum():
         with _FileLock(DB_PATH):
             conn = get_connection()
