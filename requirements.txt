@@ -6,3 +6,4 @@ openpyxl
 requests
 lxml
 xlrd
+psycopg2-binary
