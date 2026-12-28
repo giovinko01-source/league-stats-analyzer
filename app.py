@@ -570,7 +570,8 @@ def dedupe_teams_df(df: pd.DataFrame) -> pd.DataFrame:
     w["league"] = w["_lg"]
     return w.drop(columns=["_cid", "_lg", "_mp", "_src_rank"], errors="ignore").reset_index(drop=True)
 
-def merge_players_df(df: pd.DataFrame) -> pd.DataFrame:
+@st.cache_data(show_spinner=False)
+def merge_players_cached(df: pd.DataFrame, _tick: int = 0) -> pd.DataFrame:
     if df.empty:
         return df
     w = norm_league(df)
@@ -601,8 +602,11 @@ def merge_players_df(df: pd.DataFrame) -> pd.DataFrame:
                     prev[k] = v
     return pd.DataFrame(list(merged_map.values())).reset_index(drop=True)
 
+def merge_players_df(df: pd.DataFrame) -> pd.DataFrame:
+    return merge_players_cached(df, st.session_state.get("db_tick", 0))
+
 @st.cache_data(show_spinner=False)
-def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
+def merge_teams_cached(df: pd.DataFrame, _tick: int = 0) -> pd.DataFrame:
     if df.empty or "team" not in df.columns:
         return df
     w = norm_league(df)
@@ -643,15 +647,15 @@ def merge_teams_cached(df: pd.DataFrame) -> pd.DataFrame:
     return dedupe_teams_df(pd.DataFrame(rows))
 
 @st.cache_data(show_spinner=False)
-def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.DataFrame:
+def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame, _tick: int = 0) -> pd.DataFrame:
     a = norm_league(api_df)
     c = norm_league(csv_df)
     if a.empty and c.empty:
         return pd.DataFrame()
     if a.empty:
-        return dedupe_teams_df(merge_teams_cached(c))
+        return dedupe_teams_df(merge_teams_cached(c, _tick))
     if c.empty:
-        return dedupe_teams_df(merge_teams_cached(a))
+        return dedupe_teams_df(merge_teams_cached(a, _tick))
 
     num_cols = [col for col in ["matches","W","D","L","Pts","GD","gf","ga","xg","xga","shots","shots_conceded","sot","fouls_committed","fouls_suffered","corners","corners_conceded","yellow_cards","assists","raw_SoT%","raw_SoT/90","raw_G/SoT"] if col in set(a.columns) | set(c.columns)]
 
@@ -855,7 +859,7 @@ def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataF
                 out[fk] = 0.92 if days < 3.5 else (0.97 if days < 5.0 else 1.0)
     return out
 
-def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs: pd.DataFrame, p_cst: pd.DataFrame, ref_df: pd.DataFrame, fix_df: pd.DataFrame, ref_name: str | None, min_ratio: float, only_xi: bool, league: str = "") -> dict:
+def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs: pd.DataFrame, p_cst: pd.DataFrame, ref_df: pd.DataFrame, fix_df: pd.DataFrame, ref_name: str | None, min_ratio: float, only_xi: bool, league: str = "", _tick: int = 0) -> dict:
     base = base or {}
     target_lg = normalize_league_name(league, "")
     hc, ac = find_team_row(t_cst, home, target_lg), find_team_row(t_cst, away, target_lg)
@@ -1003,7 +1007,7 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
 
     p_rows, d_rows = [], []
     if not p_cst.empty:
-        p_merged = merge_players_df(p_cst)
+        p_merged = merge_players_cached(p_cst, _tick)
         if target_lg and "league" in p_merged.columns:
             p_merged = p_merged[p_merged["league"].apply(lambda x: normalize_league_name(x, "") == target_lg)].copy()
 
@@ -1113,6 +1117,28 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
         "players": pd.DataFrame(p_rows), "duels": pd.DataFrame(d_rows),
     }
 
+@st.cache_data(show_spinner=False)
+def cached_matchup_prediction(
+    league: str,
+    home: str,
+    away: str,
+    ref_name: str | None,
+    min_ratio: float,
+    only_xi: bool,
+    _avail_t: pd.DataFrame,
+    _players_df: pd.DataFrame,
+    _eff_vs: pd.DataFrame,
+    _p_cst: pd.DataFrame,
+    _ref_df: pd.DataFrame,
+    _hist_all: pd.DataFrame,
+    _tick: int,
+) -> dict:
+    base = analyze_matchup(_avail_t, _players_df, league, home, away)
+    return build_prediction(
+        base, home, away, _avail_t, _eff_vs, _p_cst,
+        _ref_df, _hist_all, ref_name, min_ratio, only_xi, league, _tick,
+    )
+
 def render_cmp_table(home: str, away: str, rows: list[tuple[str, float, float, float | None, int]]):
     body = []
     for label, hv, av, tot_override, dec in rows:
@@ -1159,9 +1185,9 @@ with st.sidebar:
             ("custom_teams_vs", t_vs_cst),
         ):
             if not src.empty:
-                safe_save(merge_teams_cached(src), tbl)
+                safe_save(merge_teams_cached(src, tick), tbl)
         if not p_cst.empty:
-            safe_save(merge_players_df(p_cst), "custom_players")
+            safe_save(merge_players_cached(p_cst, tick), "custom_players")
         bump_db(); st.rerun()
     if st.button("🧹 VACUUM DB", width="stretch"):
         vacuum_database(); bump_db(); st.rerun()
@@ -1189,20 +1215,20 @@ with st.sidebar:
             save_dataframe(pd.concat([hist_df, nh], ignore_index=True).drop_duplicates(["league","date","home_team","away_team"], keep="last"), "fixtures_history")
             save_dataframe(pd.concat([fix_df, nh], ignore_index=True).drop_duplicates(["league","date","home_team","away_team"], keep="last"), "fixtures")
         if fd_t + agg_t:
-            nt = merge_teams_cached(pd.concat(fd_t + agg_t, ignore_index=True))
+            nt = merge_teams_cached(pd.concat(fd_t + agg_t, ignore_index=True), tick)
             save_dataframe(upsert_league(t_cst, nt), "custom_teams"); save_dataframe(upsert_league(teams_df, nt), "teams_stats")
         if agg_vs:
-            nv = merge_teams_cached(pd.concat(agg_vs, ignore_index=True))
+            nv = merge_teams_cached(pd.concat(agg_vs, ignore_index=True), tick)
             save_dataframe(upsert_league(t_vs_cst, nv), "custom_teams_vs"); safe_save(upsert_league(teams_vs_df, nv), "teams_vs_stats")
         if pl_frames:
-            combined_p = merge_players_df(pd.concat([p_cst] + pl_frames, ignore_index=True))
+            combined_p = merge_players_cached(pd.concat([p_cst] + pl_frames, ignore_index=True), tick)
             save_dataframe(combined_p, "custom_players")
         bump_db(); st.rerun()
     ref_f = st.file_uploader("Arbitri CSV/XLSX", type=["csv", "xlsx"], key="ref_up")
     if ref_f and st.button("Salva Arbitri", width="stretch"):
         save_dataframe(read_upload(ref_f.name, ref_f.getvalue()), "referees_stats"); bump_db(); st.rerun()
 
-avail_t = merge_api_and_csv_teams(teams_df, t_cst)
+avail_t = merge_api_and_csv_teams(teams_df, t_cst, tick)
 extra_l = sorted({
     normalize_league_name(x)
     for x in (avail_t["league"].dropna().unique() if not avail_t.empty else [])
@@ -1211,7 +1237,7 @@ extra_l = sorted({
     and not NOISE_LEAGUE_RE.search(str(x))
 })
 leagues = CORE_LEAGUES + extra_l
-eff_vs = merge_api_and_csv_teams(teams_vs_df, t_vs_cst)
+eff_vs = merge_api_and_csv_teams(teams_vs_df, t_vs_cst, tick)
 hist_all = pd.concat([d for d in (hist_df, fix_df) if not d.empty], ignore_index=True) if (not hist_df.empty or not fix_df.empty) else pd.DataFrame()
 
 tab1, tab2, tab3, tab4 = st.tabs(["⚔️ Incrocio", "📊 Classifiche", "🏃 Giocatori", "⚖️ Arbitri"])
@@ -1281,8 +1307,10 @@ with tab1:
             st.warning("Seleziona due squadre diverse per Casa e Trasferta.")
         else:
             try:
-                base = analyze_matchup(avail_t, players_df, lg, h, a)
-                hyb = build_prediction(base, h, a, avail_t, eff_vs, p_cst, ref_df, hist_all, None if ref == "Nessuno" else ref, min_r, xi_mode == "Probabile XI", lg)
+                hyb = cached_matchup_prediction(
+                    lg, h, a, None if ref == "Nessuno" else ref, min_r, xi_mode == "Probabile XI",
+                    avail_t, players_df, eff_vs, p_cst, ref_df, hist_all, tick,
+                )
                 p1, px, p2 = hyb["p1"], hyb["px"], hyb["p2"]
 
                 fav_txt = f"Favorita: {h}" if p1 > p2 + 6 else (f"Favorita: {a}" if p2 > p1 + 6 else "Equilibrata")
@@ -1387,7 +1415,7 @@ with tab3:
         lg_opts = ["Tutti"] + (sorted({normalize_league_name(x) for x in src["league"].dropna().astype(str)}) if "league" in src.columns else [])
         lg_p = f_col2.selectbox("Campionato", lg_opts, key="t3_lg")
 
-        w_p = merge_players_df(src)
+        w_p = merge_players_cached(src, tick)
         if lg_p != "Tutti" and "league" in w_p.columns:
             w_p = w_p[w_p["league"].apply(lambda x: normalize_league_name(x) == lg_p)]
         if q_player.strip():
