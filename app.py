@@ -290,12 +290,10 @@ def find_team_index(options: list[str], target: str, league: str = "") -> int:
     if target in options:
         return options.index(target)
 
-    # 1) Match canonico / club_id
     for i, opt in enumerate(options):
         if teams_match(opt, target, league):
             return i
 
-    # 2) Token distintivi (escludendo parole generiche o di città condivise)
     stop_toks = {
         "fc", "cf", "rcd", "real", "club", "de", "del", "la", "las", "los",
         "balompie", "barcelona", "madrid",
@@ -560,6 +558,7 @@ def merge_players_df(df: pd.DataFrame) -> pd.DataFrame:
             continue
         tname = str(rd.get(tc, "")).strip() if tc else ""
         lg = normalize_league_name(rd.get("league", "Altro"))
+        rd["league"] = lg
         tkey = norm_search(tname) if lg == "Ligue 1" else (club_id(tname, lg) or norm_search(tname))
         key = (lg, tkey, norm_search(pname))
         if key not in merged_map:
@@ -693,11 +692,16 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame) -> pd.Da
 def find_team_row(df: pd.DataFrame, name: str, league: str = "") -> dict:
     if df.empty or "team" not in df.columns:
         return {}
+    target_lg = normalize_league_name(league, "") if league else ""
+    fallback = {}
     for _, r in df.iterrows():
-        lg = str(r.get("league", league))
-        if teams_match(str(r.get("team", "")), name, lg):
-            return r.to_dict()
-    return {}
+        row_lg = normalize_league_name(r.get("league", ""), "")
+        if teams_match(str(r.get("team", "")), name, row_lg or target_lg):
+            if not target_lg or row_lg == target_lg:
+                return r.to_dict()
+            if not fallback:
+                fallback = r.to_dict()
+    return fallback
 
 def p_metric(row: dict, cands: tuple[str, ...]) -> float:
     low = {re.sub(r"[^a-z0-9%]+", "", str(k).strip().lower()): v for k, v in row.items()}
@@ -805,10 +809,16 @@ def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataF
             if pen > 0: out["ref_pen"] = round(pen, 2)
             if fls > 0: out["ref_fls"] = round(fls, 2); out["fouls"] = max(0.75, min(1.35, fls / 24.0))
     if not fix_df.empty and {"date", "home_team", "away_team"}.issubset(fix_df.columns):
+        target_lg = normalize_league_name(league, "") if league else ""
+        w_fix = fix_df
+        if target_lg and "league" in fix_df.columns:
+            lg_sub = fix_df[fix_df["league"].apply(lambda x: normalize_league_name(x, "") == target_lg)]
+            if not lg_sub.empty:
+                w_fix = lg_sub
         now = pd.Timestamp.now(tz="UTC")
-        dt = pd.to_datetime(fix_df["date"], errors="coerce", utc=True)
+        dt = pd.to_datetime(w_fix["date"], errors="coerce", utc=True)
         for fk, dk, tm in (("h_fat", "h_rest", home), ("a_fat", "a_rest", away)):
-            sub = fix_df[fix_df["home_team"].astype(str).apply(lambda x: teams_match(x, tm, league)) | fix_df["away_team"].astype(str).apply(lambda x: teams_match(x, tm, league))].assign(_dt=dt).dropna(subset=["_dt"])
+            sub = w_fix[w_fix["home_team"].astype(str).apply(lambda x: teams_match(x, tm, league)) | w_fix["away_team"].astype(str).apply(lambda x: teams_match(x, tm, league))].assign(_dt=dt).dropna(subset=["_dt"])
             sub = sub[sub["_dt"] < now]
             if not sub.empty:
                 days = max(0.5, (now - sub.sort_values("_dt", ascending=False).iloc[0]["_dt"]).total_seconds() / 86400.0)
@@ -818,15 +828,16 @@ def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataF
 
 def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs: pd.DataFrame, p_cst: pd.DataFrame, ref_df: pd.DataFrame, fix_df: pd.DataFrame, ref_name: str | None, min_ratio: float, only_xi: bool, league: str = "") -> dict:
     base = base or {}
-    hc, ac = find_team_row(t_cst, home, league), find_team_row(t_cst, away, league)
-    hvs, avs = find_team_row(t_vs, home, league), find_team_row(t_vs, away, league)
+    target_lg = normalize_league_name(league, "")
+    hc, ac = find_team_row(t_cst, home, target_lg), find_team_row(t_cst, away, target_lg)
+    hvs, avs = find_team_row(t_vs, home, target_lg), find_team_row(t_vs, away, target_lg)
     api_h = min(max(to_float(base.get("exp_home"), 1.35), 0.35), 2.35)
     api_a = min(max(to_float(base.get("exp_away"), 1.05), 0.30), 2.05)
     h_mp = max(to_float(hc.get("matches"), 0.0), 1.0)
     a_mp = max(to_float(ac.get("matches"), 0.0), 1.0)
     h_vs_mp = max(to_float(hvs.get("matches"), h_mp) if hvs else h_mp, 1.0)
     a_vs_mp = max(to_float(avs.get("matches"), a_mp) if avs else a_mp, 1.0)
-    mult = ref_multipliers(home, away, ref_name, ref_df, fix_df, league)
+    mult = ref_multipliers(home, away, ref_name, ref_df, fix_df, target_lg)
 
     def rate_pg(row: dict, keys: tuple[str, ...], mp: float, default_pg: float, lo: float, hi: float) -> float:
         if not row:
@@ -964,16 +975,19 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     p_rows, d_rows = [], []
     if not p_cst.empty:
         p_merged = merge_players_df(p_cst)
+        if target_lg and "league" in p_merged.columns:
+            p_merged = p_merged[p_merged["league"].apply(lambda x: normalize_league_name(x, "") == target_lg)].copy()
+
         low = {str(c).strip().lower(): c for c in p_merged.columns}
         pc = next((low[k] for k in ("giocatore", "player", "name", "raw_giocatore") if k in low), None)
         tc = next((low[k] for k in ("squadra", "team", "squad", "raw_squadra") if k in low), None)
-        if pc and tc:
-            home_id, away_id = club_id(home, league), club_id(away, league)
-            sub_p = p_merged[p_merged[tc].astype(str).apply(lambda t: club_id(t, league) in {home_id, away_id})]
-            cands = []
+        if pc and tc and not p_merged.empty:
+            home_id, away_id = club_id(home, target_lg), club_id(away, target_lg)
+            sub_p = p_merged[p_merged[tc].astype(str).apply(lambda t: club_id(t, target_lg) in {home_id, away_id})]
+            cand_map: dict[tuple[bool, str], dict] = {}
             for _, r in sub_p.iterrows():
                 rd = r.to_dict()
-                tid = club_id(str(rd.get(tc, "")).strip(), league)
+                tid = club_id(str(rd.get(tc, "")).strip(), target_lg)
                 if tid == home_id: ish, team_label = True, home
                 elif tid == away_id: ish, team_label = False, away
                 else: continue
@@ -993,7 +1007,7 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                     )
                 ]
                 w_gol = 2.5 if n90 >= 3.0 else 4.5
-                cands.append({
+                item = {
                     "player": pname, "team": team_label, "ish": ish,
                     "mins": mins, "n90": n90, "pos": raw_pos, "macro": macro,
                     "gol_90": bayes_rate(gls / n90, n90, 0.35 if macro == "FW" else (0.14 if macro == "MF" else 0.04), w_gol),
@@ -1003,15 +1017,20 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
                     "fls_90": bayes_rate(fls / n90, n90, 1.3 if macro == "MF" else 1.1, 5.0),
                     "fld_90": bayes_rate(fld / n90, n90, 1.6 if macro == "FW" else 1.1, 5.0),
                     "yc_90": bayes_rate(crdy / n90, n90, 0.19 if macro == "MF" else 0.15, 7.0), "xi": False,
-                })
+                }
+                pkey = (ish, norm_search(pname))
+                prev = cand_map.get(pkey)
+                if prev is None or (item["mins"], item["n90"]) > (prev["mins"], prev["n90"]):
+                    cand_map[pkey] = item
 
-            h_xi, a_xi = pick_xi([x for x in cands if x["ish"]], f"{home} (C)", league), pick_xi([x for x in cands if not x["ish"]], f"{away} (T)", league)
-            xi_keys = {f"{norm_search(x['player'])}::{club_id(x['team'], league)}" for x in h_xi + a_xi}
+            cands = list(cand_map.values())
+            h_xi, a_xi = pick_xi([x for x in cands if x["ish"]], f"{home} (C)", target_lg), pick_xi([x for x in cands if not x["ish"]], f"{away} (T)", target_lg)
+            xi_keys = {f"{norm_search(x['player'])}::{club_id(x['team'], target_lg)}" for x in h_xi + a_xi}
             max_m = max([x["mins"] for x in cands] + [1.0])
 
             temp_rows = []
             for it in cands:
-                it["xi"] = f"{norm_search(it['player'])}::{club_id(it['team'], league)}" in xi_keys
+                it["xi"] = f"{norm_search(it['player'])}::{club_id(it['team'], target_lg)}" in xi_keys
                 ratio = it["mins"] / max_m
                 if (only_xi and not it["xi"]) or (not only_xi and ratio < min_ratio):
                     continue
@@ -1271,6 +1290,8 @@ with tab1:
                     pt6.dataframe(pdf.sort_values("Falli Commessi Attesi", ascending=False)[["Giocatore", "Squadra", "Falli Commessi Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
                     pt7.dataframe(pdf.sort_values("Falli Subiti Attesi", ascending=False)[["Giocatore", "Squadra", "Falli Subiti Attesi", "Min %"]].head(10), hide_index=True, use_container_width=True)
                     pt8.dataframe(hyb["duels"].head(12), hide_index=True, use_container_width=True)
+                else:
+                    st.caption(f"Nessun giocatore caricato per {lg} su {h} / {a}.")
             except Exception as err:
                 st.error("Errore durante il calcolo dell'incrocio:")
                 st.exception(err)
@@ -1321,6 +1342,7 @@ with tab3:
                 "Giocatore": p_metric_opt(rd, ("giocatore", "player", "name")) or rd.get("Giocatore"),
                 "Pos": pos_bucket(rd)[0],
                 "Squadra": rd.get("Squadra") or rd.get("Team") or rd.get("Squad"),
+                "Campionato": rd.get("league"),
                 "Gls": p_metric_opt(rd, ("gls", "gol", "goals")),
                 "Ast": p_metric_opt(rd, ("ast", "assist")),
                 "Sh": p_metric_opt(rd, ("sh", "tiri", "shots")),
