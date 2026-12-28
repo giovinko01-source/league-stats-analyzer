@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sqlite3
@@ -301,9 +302,18 @@ def load_dataframe(table_name: str) -> pd.DataFrame:
                     row = cur.fetchone()
             finally:
                 conn.close()
-        if not row or not row[0]:
+        if not row or row[0] is None:
             return pd.DataFrame()
-        df = pd.read_json(json.loads(json.dumps(row[0])), orient="split")
+        raw_payload = row[0]
+        if isinstance(raw_payload, (dict, list)):
+            raw_payload = json.dumps(raw_payload, ensure_ascii=False)
+        raw_str = str(raw_payload).strip()
+        if not raw_str:
+            return pd.DataFrame()
+        try:
+            df = pd.read_json(io.StringIO(raw_str), orient="split")
+        except ValueError:
+            return pd.DataFrame()
         return _dedupe_columns_keep_last(df)
 
     def _read():
