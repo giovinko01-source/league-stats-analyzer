@@ -62,15 +62,6 @@ st.markdown("""
     padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.06);
     vertical-align: middle; font-size: 0.92rem;
 }
-.cmp-bar-wrap {
-    display: flex; align-items: center; gap: 8px; min-width: 150px;
-}
-.cmp-bar {
-    flex: 1; height: 8px; border-radius: 999px; overflow: hidden;
-    display: flex; background: rgba(255,255,255,0.08);
-}
-.cmp-bar-h { background: #4caf50; height: 100%; }
-.cmp-bar-a { background: #ef5350; height: 100%; }
 .num-c { text-align: center; font-weight: 700; white-space: nowrap; }
 .num-tot { text-align: right; opacity: 0.8; white-space: nowrap; }
 </style>
@@ -1126,28 +1117,18 @@ def render_cmp_table(home: str, away: str, rows: list[tuple[str, float, float, f
     body = []
     for label, hv, av, tot_override, dec in rows:
         tot_v = (hv + av) if tot_override is None else tot_override
-        denom = max(hv + av, 1e-9)
-        h_pct = hv / denom * 100.0
-        a_pct = av / denom * 100.0
-        fmt_h = f"{hv:.{dec}f}"
-        fmt_a = f"{av:.{dec}f}"
-        fmt_t = f"{tot_v:.{dec}f}"
         body.append(
             f"<tr>"
             f"<td><strong>{label}</strong></td>"
-            f"<td class='num-c'>{fmt_h}</td>"
-            f"<td><div class='cmp-bar-wrap'><div class='cmp-bar'>"
-            f"<div class='cmp-bar-h' style='width:{h_pct:.1f}%'></div>"
-            f"<div class='cmp-bar-a' style='width:{a_pct:.1f}%'></div>"
-            f"</div></div></td>"
-            f"<td class='num-c'>{fmt_a}</td>"
-            f"<td class='num-tot'>{fmt_t}</td>"
+            f"<td class='num-c'>{hv:.{dec}f}</td>"
+            f"<td class='num-c'>{av:.{dec}f}</td>"
+            f"<td class='num-tot'>{tot_v:.{dec}f}</td>"
             f"</tr>"
         )
     st.markdown(
         f"<table class='cmp-table'><thead><tr>"
         f"<th>Metrica</th><th style='text-align:center'>{home}</th>"
-        f"<th>Confronto</th><th style='text-align:center'>{away}</th>"
+        f"<th style='text-align:center'>{away}</th>"
         f"<th style='text-align:right'>Totale</th>"
         f"</tr></thead><tbody>{''.join(body)}</tbody></table>",
         unsafe_allow_html=True,
