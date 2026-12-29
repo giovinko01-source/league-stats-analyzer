@@ -602,9 +602,6 @@ def merge_players_cached(df: pd.DataFrame, _tick: int = 0) -> pd.DataFrame:
                     prev[k] = v
     return pd.DataFrame(list(merged_map.values())).reset_index(drop=True)
 
-def merge_players_df(df: pd.DataFrame) -> pd.DataFrame:
-    return merge_players_cached(df, st.session_state.get("db_tick", 0))
-
 @st.cache_data(show_spinner=False)
 def merge_teams_cached(df: pd.DataFrame, _tick: int = 0) -> pd.DataFrame:
     if df.empty or "team" not in df.columns:
@@ -823,9 +820,77 @@ def upcoming_fixtures(df: pd.DataFrame, league: str, limit: int = 15) -> pd.Data
         w = (fut if not fut.empty else w).sort_values("_dt", na_position="last").drop(columns=["_dt"])
     return w.head(limit).reset_index(drop=True)
 
+def collect_diagnostics(
+    league: str,
+    avail_t: pd.DataFrame,
+    eff_vs: pd.DataFrame,
+    fix_df: pd.DataFrame,
+    p_cst: pd.DataFrame,
+    ref_df: pd.DataFrame,
+    tick: int,
+) -> dict:
+    t_sub = dedupe_teams_df(avail_t[avail_t["league"].apply(lambda x: normalize_league_name(x) == league)]) if not avail_t.empty else pd.DataFrame()
+    vs_sub = dedupe_teams_df(eff_vs[eff_vs["league"].apply(lambda x: normalize_league_name(x) == league)]) if not eff_vs.empty else pd.DataFrame()
+    fix_sub = upcoming_fixtures(fix_df, league, limit=100)
+
+    t_ids = {club_id(t, league) or norm_search(t) for t in t_sub["team"].dropna().astype(str)} if (not t_sub.empty and "team" in t_sub.columns) else set()
+    vs_ids = {club_id(t, league) or norm_search(t) for t in vs_sub["team"].dropna().astype(str)} if (not vs_sub.empty and "team" in vs_sub.columns) else set()
+
+    p_src_d = merge_players_cached(p_cst, tick) if not p_cst.empty else pd.DataFrame()
+    p_sub_d = p_src_d[p_src_d["league"].apply(lambda x: normalize_league_name(x) == league)] if (not p_src_d.empty and "league" in p_src_d.columns) else pd.DataFrame()
+    p_low = {str(c).strip().lower(): c for c in p_sub_d.columns} if not p_sub_d.empty else {}
+    p_tc = next((p_low[k] for k in ("squadra", "team", "squad", "raw_squadra") if k in p_low), None)
+    p_team_ids = {club_id(t, league) or norm_search(t) for t in p_sub_d[p_tc].dropna().astype(str)} if (p_tc and not p_sub_d.empty) else set()
+
+    unmatched_fix = []
+    if not fix_sub.empty:
+        for _, r in fix_sub.iterrows():
+            for side_lbl, col_name in (("Casa", "home_team"), ("Trasferta", "away_team")):
+                raw_t = str(r.get(col_name, "")).strip()
+                if raw_t and (club_id(raw_t, league) or norm_search(raw_t)) not in t_ids:
+                    unmatched_fix.append(raw_t)
+
+    miss_vs, low_mp, miss_p = [], [], []
+    if not t_sub.empty:
+        for _, r in t_sub.iterrows():
+            tm = str(r.get("team", "")).strip()
+            cid = club_id(tm, league) or norm_search(tm)
+            mp_v = to_float(r.get("matches"), 0.0)
+            if cid not in vs_ids: miss_vs.append(tm)
+            if mp_v < 5: low_mp.append(tm)
+            if cid not in p_team_ids: miss_p.append(tm)
+
+    zero_min = 0
+    if not p_sub_d.empty:
+        for _, r in p_sub_d.iterrows():
+            rd = r.to_dict()
+            if p_metric(rd, ("min", "minuti", "minutes")) <= 0 and p_metric(rd, ("90s", "anni90", "anni '90")) <= 0:
+                zero_min += 1
+
+    low_refs_cnt = 0
+    if not ref_df.empty:
+        r_low = {str(c).strip().lower(): c for c in ref_df.columns}
+        r_mc = next((r_low[k] for k in REF_KEYS["mp"] if k in r_low), None)
+        if r_mc:
+            low_refs_cnt = int((clean_num(ref_df[r_mc]) < 10).sum())
+
+    return {
+        "n_teams": len(t_sub),
+        "n_vs": len(t_ids & vs_ids),
+        "n_players_teams": len(t_ids & p_team_ids),
+        "unmatched_fix": sorted(set(unmatched_fix)),
+        "miss_vs": sorted(set(miss_vs)),
+        "low_mp": sorted(set(low_mp)),
+        "miss_p": sorted(set(miss_p)),
+        "zero_min": zero_min,
+        "low_refs_cnt": low_refs_cnt,
+    }
+
 def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataFrame, fix_df: pd.DataFrame, league: str = "") -> dict:
-    out = {"cards": 1.0, "fouls": 1.0, "h_fat": 1.0, "a_fat": 1.0, "h_rest": None, "a_rest": None,
-           "ref_name": None, "ref_mp": None, "ref_yc": None, "ref_rc": None, "ref_pen": None, "ref_fls": None}
+    out = {
+        "cards": 1.0, "fouls": 1.0, "h_fat": 1.0, "a_fat": 1.0, "h_rest": None, "a_rest": None,
+        "ref_name": None, "ref_mp": None, "ref_yc": None, "ref_rc": None, "ref_pen": None, "ref_fls": None,
+    }
     if ref_name and ref_name != "Nessuno" and not ref_df.empty:
         nc = next((c for c in ref_df.columns if str(c).strip().lower() in REF_KEYS["name"]), None)
         row = next((r.to_dict() for _, r in ref_df.iterrows() if nc and str(r[nc]).strip().lower() == ref_name.lower()), None)
@@ -834,13 +899,23 @@ def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataF
             def gv(grp):
                 k = next((low[x] for x in REF_KEYS[grp] if x in low), None)
                 return to_float(row.get(k), 0.0) if k else 0.0
+            mp = max(0.0, gv("mp"))
             out["ref_name"] = ref_name
-            out["ref_mp"] = int(round(gv("mp"))) or None
+            out["ref_mp"] = int(round(mp)) or None
             yc, rc, pen, fls = gv("yc"), gv("rc"), gv("pen"), gv("fls")
-            if yc > 0: out["ref_yc"] = round(yc, 2); out["cards"] = max(0.65, min(1.55, yc / 3.8))
-            if rc > 0: out["ref_rc"] = round(rc, 2)
-            if pen > 0: out["ref_pen"] = round(pen, 2)
-            if fls > 0: out["ref_fls"] = round(fls, 2); out["fouls"] = max(0.75, min(1.35, fls / 24.0))
+            w_prior = 8.0
+            if yc > 0:
+                yc_adj = (mp * yc + w_prior * 3.8) / (mp + w_prior) if mp > 0 else yc
+                out["ref_yc"] = round(yc_adj, 2)
+                out["cards"] = max(0.70, min(1.45, yc_adj / 3.8))
+            if rc > 0:
+                out["ref_rc"] = round(rc, 2)
+            if pen > 0:
+                out["ref_pen"] = round(pen, 2)
+            if fls > 0:
+                fls_adj = (mp * fls + w_prior * 24.0) / (mp + w_prior) if mp > 0 else fls
+                out["ref_fls"] = round(fls_adj, 2)
+                out["fouls"] = max(0.80, min(1.30, fls_adj / 24.0))
     if not fix_df.empty and {"date", "home_team", "away_team"}.issubset(fix_df.columns):
         target_lg = normalize_league_name(league, "") if league else ""
         w_fix = fix_df
@@ -851,7 +926,10 @@ def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataF
         now = pd.Timestamp.now(tz="UTC")
         dt = pd.to_datetime(w_fix["date"], errors="coerce", utc=True)
         for fk, dk, tm in (("h_fat", "h_rest", home), ("a_fat", "a_rest", away)):
-            sub = w_fix[w_fix["home_team"].astype(str).apply(lambda x: teams_match(x, tm, league)) | w_fix["away_team"].astype(str).apply(lambda x: teams_match(x, tm, league))].assign(_dt=dt).dropna(subset=["_dt"])
+            sub = w_fix[
+                w_fix["home_team"].astype(str).apply(lambda x: teams_match(x, tm, league)) |
+                w_fix["away_team"].astype(str).apply(lambda x: teams_match(x, tm, league))
+            ].assign(_dt=dt).dropna(subset=["_dt"])
             sub = sub[sub["_dt"] < now]
             if not sub.empty:
                 days = max(0.5, (now - sub.sort_values("_dt", ascending=False).iloc[0]["_dt"]).total_seconds() / 86400.0)
@@ -859,7 +937,95 @@ def ref_multipliers(home: str, away: str, ref_name: str | None, ref_df: pd.DataF
                 out[fk] = 0.92 if days < 3.5 else (0.97 if days < 5.0 else 1.0)
     return out
 
-def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs: pd.DataFrame, p_cst: pd.DataFrame, ref_df: pd.DataFrame, fix_df: pd.DataFrame, ref_name: str | None, min_ratio: float, only_xi: bool, league: str = "", _tick: int = 0) -> dict:
+def _ha_splits_from_hist(hist_df: pd.DataFrame, home: str, away: str, league: str) -> dict:
+    """Calcola split reali Casa/Trasferta da storico per gol, tiri, corner, falli e gialli."""
+    out = {
+        "h_n": 0, "h_gf": 0.0, "h_ga": 0.0, "h_sh": 0.0, "h_ck": 0.0, "h_fls": 0.0, "h_yc": 0.0,
+        "a_n": 0, "a_gf": 0.0, "a_ga": 0.0, "a_sh": 0.0, "a_ck": 0.0, "a_fls": 0.0, "a_yc": 0.0,
+        "lg_h": 1.48, "lg_a": 1.18,
+    }
+    if hist_df.empty or not {"home_team", "away_team", "FTHG", "FTAG"}.issubset(hist_df.columns):
+        return out
+
+    w = hist_df.copy()
+    if league and "league" in w.columns:
+        sub_lg = w[w["league"].apply(lambda x: normalize_league_name(x, "") == league)]
+        if not sub_lg.empty:
+            w = sub_lg
+
+    fthg = clean_num(w["FTHG"])
+    ftag = clean_num(w["FTAG"])
+    valid = (fthg >= 0) & (ftag >= 0)
+    w = w[valid].copy()
+    if w.empty:
+        return out
+
+    fthg = fthg[valid]
+    ftag = ftag[valid]
+    out["lg_h"] = max(0.9, min(2.1, float(fthg.mean())))
+    out["lg_a"] = max(0.7, min(1.8, float(ftag.mean())))
+
+    def _col_num(col_name: str):
+        return clean_num(w[col_name]) if col_name in w.columns else None
+
+    hs, as_ = _col_num("HS"), _col_num("AS")
+    hc, ac = _col_num("HC"), _col_num("AC")
+    hf, af = _col_num("HF"), _col_num("AF")
+    hy, ay = _col_num("HY"), _col_num("AY")
+
+    def _mean_pos(series, mask) -> float:
+        if series is None or not mask.any():
+            return 0.0
+        vals = series[mask]
+        vals = vals[vals >= 0]
+        return float(vals.mean()) if not vals.empty else 0.0
+
+    hm = w["home_team"].astype(str).apply(lambda x: teams_match(x, home, league))
+    if hm.any():
+        out["h_n"] = int(hm.sum())
+        out["h_gf"] = float(fthg[hm].mean())
+        out["h_ga"] = float(ftag[hm].mean())
+        out["h_sh"] = _mean_pos(hs, hm)
+        out["h_ck"] = _mean_pos(hc, hm)
+        out["h_fls"] = _mean_pos(hf, hm)
+        out["h_yc"] = _mean_pos(hy, hm)
+
+    am = w["away_team"].astype(str).apply(lambda x: teams_match(x, away, league))
+    if am.any():
+        out["a_n"] = int(am.sum())
+        out["a_gf"] = float(ftag[am].mean())
+        out["a_ga"] = float(fthg[am].mean())
+        out["a_sh"] = _mean_pos(as_, am)
+        out["a_ck"] = _mean_pos(ac, am)
+        out["a_fls"] = _mean_pos(af, am)
+        out["a_yc"] = _mean_pos(ay, am)
+
+    return out
+
+def _shrink_hist(hist_val: float, n_hist: int, base_val: float, k: float = 6.0) -> float:
+    if base_val <= 0:
+        return hist_val
+    if hist_val <= 0 or n_hist <= 0:
+        return base_val
+    return (n_hist * hist_val + k * base_val) / (n_hist + k)
+
+def _dc_tau(x: int, y: int, lam: float, mu: float, rho: float = -0.10) -> float:
+    if x == 0 and y == 0:
+        return max(0.2, 1.0 - lam * mu * rho)
+    if x == 0 and y == 1:
+        return max(0.2, 1.0 + lam * rho)
+    if x == 1 and y == 0:
+        return max(0.2, 1.0 + mu * rho)
+    if x == 1 and y == 1:
+        return max(0.2, 1.0 - rho)
+    return 1.0
+
+def build_prediction(
+    base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs: pd.DataFrame,
+    p_cst: pd.DataFrame, ref_df: pd.DataFrame, fix_df: pd.DataFrame,
+    ref_name: str | None, min_ratio: float, only_xi: bool, league: str = "",
+    _tick: int = 0, hist_all: pd.DataFrame | None = None,
+) -> dict:
     base = base or {}
     target_lg = normalize_league_name(league, "")
     hc, ac = find_team_row(t_cst, home, target_lg), find_team_row(t_cst, away, target_lg)
@@ -870,7 +1036,10 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     a_mp = max(to_float(ac.get("matches"), 0.0), 1.0)
     h_vs_mp = max(to_float(hvs.get("matches"), h_mp) if hvs else h_mp, 1.0)
     a_vs_mp = max(to_float(avs.get("matches"), a_mp) if avs else a_mp, 1.0)
-    mult = ref_multipliers(home, away, ref_name, ref_df, fix_df, target_lg)
+
+    hist_src = hist_all if (hist_all is not None and not hist_all.empty) else fix_df
+    mult = ref_multipliers(home, away, ref_name, ref_df, hist_src, target_lg)
+    ha = _ha_splits_from_hist(hist_src, home, away, target_lg)
 
     def rate_pg(row: dict, keys: tuple[str, ...], mp: float, default_pg: float, lo: float, hi: float) -> float:
         if not row:
@@ -906,55 +1075,66 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     h_sh_b, h_acc_b, h_eff_b, h_sot_pct = quality_boosts(hc, h_mp)
     a_sh_b, a_acc_b, a_eff_b, a_sot_pct = quality_boosts(ac, a_mp)
 
-    def att_idx(row: dict, mp: float, fb: float, sh_b: float, acc_b: float, eff_b: float, fat: float) -> float:
+    def att_idx(row: dict, mp: float, fb: float, sh_b: float, acc_b: float, eff_b: float, fat: float, ha_n: int, ha_gf: float) -> float:
         if not row:
             return fb * fat
         base_g = to_float(row.get("gf"), 0.0) or to_float(row.get("xg"), 0.0)
         gf_pg = max(0.35, min(3.2, base_g / mp)) if base_g > 0 else fb
+        if ha_n > 0:
+            gf_pg = _shrink_hist(ha_gf, ha_n, gf_pg, k=6.0)
         return max(0.35, min(3.4, gf_pg * sh_b * acc_b * eff_b * fat))
 
-    def def_idx(row: dict, vs: dict, mp: float, vs_mp: float, fb: float) -> float:
+    def def_idx(row: dict, vs: dict, mp: float, vs_mp: float, fb: float, ha_n: int, ha_ga: float) -> float:
+        base_d = fb
         if vs:
             conc = to_float(vs.get("ga"), 0.0) or to_float(vs.get("gf"), 0.0)
             if conc > 0:
-                return max(0.35, min(3.2, conc / vs_mp))
-        if row:
+                base_d = max(0.35, min(3.2, conc / vs_mp))
+        elif row:
             ga = to_float(row.get("ga"), 0.0)
             if ga > 0:
-                return max(0.35, min(3.2, ga / mp))
-        return fb
+                base_d = max(0.35, min(3.2, ga / mp))
+        if ha_n > 0:
+            base_d = _shrink_hist(ha_ga, ha_n, base_d, k=6.0)
+        return max(0.35, min(3.2, base_d))
 
-    h_att = att_idx(hc, h_mp, api_h, h_sh_b, h_acc_b, h_eff_b, mult["h_fat"])
-    a_att = att_idx(ac, a_mp, api_a, a_sh_b, a_acc_b, a_eff_b, mult["a_fat"])
-    a_def = def_idx(ac, avs, a_mp, a_vs_mp, api_h)
-    h_def = def_idx(hc, hvs, h_mp, h_vs_mp, api_a)
+    h_att = att_idx(hc, h_mp, api_h, h_sh_b, h_acc_b, h_eff_b, mult["h_fat"], ha["h_n"], ha["h_gf"])
+    a_att = att_idx(ac, a_mp, api_a, a_sh_b, a_acc_b, a_eff_b, mult["a_fat"], ha["a_n"], ha["a_gf"])
+    a_def = def_idx(ac, avs, a_mp, a_vs_mp, api_h, ha["a_n"], ha["a_ga"])
+    h_def = def_idx(hc, hvs, h_mp, h_vs_mp, api_a, ha["h_n"], ha["h_ga"])
 
-    csv_h = max(0.35, min(3.4, h_att * 0.55 + a_def * 0.45))
-    csv_a = max(0.35, min(3.2, a_att * 0.55 + h_def * 0.45))
+    ha_boost_h = 1.04 if ha["h_n"] < 4 else 1.0
+    ha_boost_a = 0.96 if ha["a_n"] < 4 else 1.0
+
+    csv_h = max(0.35, min(3.4, (h_att * 0.55 + a_def * 0.45) * ha_boost_h))
+    csv_a = max(0.35, min(3.2, (a_att * 0.55 + h_def * 0.45) * ha_boost_a))
+
     has_csv = bool(hc or ac or hvs or avs)
-    w_csv = 0.55 if has_csv else 0.0
+    min_mp = min(h_mp, a_mp)
+    w_csv = min(0.75, max(0.25, min_mp / (min_mp + 8.0))) if has_csv else 0.0
     exp_h = round(max(0.35, min(3.6, (1.0 - w_csv) * api_h + w_csv * csv_h)), 2)
     exp_a = round(max(0.35, min(3.4, (1.0 - w_csv) * api_a + w_csv * csv_a)), 2)
 
     p1 = px = p2 = o25 = btts = 0.0
     scores = []
+    tot_mass = 0.0
+    raw_grid = []
     for i in range(7):
         pi = poisson_pmf(i, exp_h)
         for j in range(7):
-            pr = pi * poisson_pmf(j, exp_a)
-            p1 += pr if i > j else 0.0
-            px += pr if i == j else 0.0
-            p2 += pr if i < j else 0.0
-            o25 += pr if i + j >= 3 else 0.0
-            btts += pr if (i >= 1 and j >= 1) else 0.0
-            scores.append((f"{i}-{j}", pr))
-    tot_p = max(p1 + px + p2, 1e-9)
+            pr = pi * poisson_pmf(j, exp_a) * _dc_tau(i, j, exp_h, exp_a, rho=-0.10)
+            raw_grid.append((i, j, pr))
+            tot_mass += pr
+    norm_m = max(tot_mass, 1e-9)
+    for i, j, pr_raw in raw_grid:
+        pr = pr_raw / norm_m
+        p1 += pr if i > j else 0.0
+        px += pr if i == j else 0.0
+        p2 += pr if i < j else 0.0
+        o25 += pr if i + j >= 3 else 0.0
+        btts += pr if (i >= 1 and j >= 1) else 0.0
+        scores.append((f"{i}-{j}", pr))
     scores.sort(key=lambda x: x[1], reverse=True)
-
-    h_own_sh = rate_pg(hc, ("shots", "sh"), h_mp, 0.0, 4.0, 26.0)
-    a_own_sh = rate_pg(ac, ("shots", "sh"), a_mp, 0.0, 4.0, 26.0)
-    h_conc_sh = rate_pg(hvs, ("shots", "sh", "shots_conceded"), h_vs_mp, 0.0, 4.0, 26.0)
-    a_conc_sh = rate_pg(avs, ("shots", "sh", "shots_conceded"), a_vs_mp, 0.0, 4.0, 26.0)
 
     def cross_volume(own_v: float, opp_conc_v: float, tempo_fb: float, lo: float, hi: float) -> float:
         if own_v > 0 and opp_conc_v > 0:
@@ -967,6 +1147,13 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
             val = tempo_fb
         return max(lo, min(hi, val))
 
+    h_own_sh_base = rate_pg(hc, ("shots", "sh"), h_mp, 0.0, 4.0, 26.0)
+    a_own_sh_base = rate_pg(ac, ("shots", "sh"), a_mp, 0.0, 4.0, 26.0)
+    h_own_sh = _shrink_hist(ha["h_sh"], ha["h_n"], h_own_sh_base, k=6.0)
+    a_own_sh = _shrink_hist(ha["a_sh"], ha["a_n"], a_own_sh_base, k=6.0)
+    h_conc_sh = rate_pg(hvs, ("shots", "sh", "shots_conceded"), h_vs_mp, 0.0, 4.0, 26.0)
+    a_conc_sh = rate_pg(avs, ("shots", "sh", "shots_conceded"), a_vs_mp, 0.0, 4.0, 26.0)
+
     h_sh = round(cross_volume(h_own_sh, a_conc_sh, 11.5 + max(0.0, exp_h - 1.2) * 2.2, 4.5, 25.0), 1)
     a_sh = round(cross_volume(a_own_sh, h_conc_sh, 10.2 + max(0.0, exp_a - 1.1) * 2.0, 4.5, 24.0), 1)
 
@@ -977,8 +1164,11 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     h_sot = round(cross_volume(h_sot_own * (0.85 + 0.15 * h_acc_b), a_sot_conc, h_sh * (h_sot_pct / 100.0), 1.5, 11.5), 1)
     a_sot = round(cross_volume(a_sot_own * (0.85 + 0.15 * a_acc_b), h_sot_conc, a_sh * (a_sot_pct / 100.0), 1.5, 11.0), 1)
 
-    h_fls_own = rate_pg(hc, ("fouls_committed", "fls"), h_mp, 0.0, 4.0, 24.0)
-    a_fls_own = rate_pg(ac, ("fouls_committed", "fls"), a_mp, 0.0, 4.0, 24.0)
+    h_fls_own_base = rate_pg(hc, ("fouls_committed", "fls"), h_mp, 0.0, 4.0, 24.0)
+    a_fls_own_base = rate_pg(ac, ("fouls_committed", "fls"), a_mp, 0.0, 4.0, 24.0)
+    h_fls_own = _shrink_hist(ha["h_fls"], ha["h_n"], h_fls_own_base, k=6.0)
+    a_fls_own = _shrink_hist(ha["a_fls"], ha["a_n"], a_fls_own_base, k=6.0)
+
     h_fld_own = rate_pg(hc, ("fouls_suffered", "fld"), h_mp, 0.0, 4.0, 24.0)
     a_fld_own = rate_pg(ac, ("fouls_suffered", "fld"), a_mp, 0.0, 4.0, 24.0)
     h_vs_fls = rate_pg(hvs, ("fouls_committed", "fls"), h_vs_mp, 0.0, 4.0, 24.0)
@@ -989,16 +1179,21 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
     h_fls = round(cross_volume(h_fls_own, h_opp_drawn, 12.0, 5.0, 22.0) * mult["fouls"], 1)
     a_fls = round(cross_volume(a_fls_own, a_opp_drawn, 12.0, 5.0, 22.0) * mult["fouls"], 1)
 
-    h_yc_own = rate_pg(hc, ("yellow_cards", "crdy"), h_mp, 0.0, 0.2, 5.5)
-    a_yc_own = rate_pg(ac, ("yellow_cards", "crdy"), a_mp, 0.0, 0.2, 5.5)
+    h_yc_own_base = rate_pg(hc, ("yellow_cards", "crdy"), h_mp, 0.0, 0.2, 5.5)
+    a_yc_own_base = rate_pg(ac, ("yellow_cards", "crdy"), a_mp, 0.0, 0.2, 5.5)
+    h_yc_own = _shrink_hist(ha["h_yc"], ha["h_n"], h_yc_own_base, k=6.0)
+    a_yc_own = _shrink_hist(ha["a_yc"], ha["a_n"], a_yc_own_base, k=6.0)
+
     h_yc_b = (h_yc_own * 0.65 + (h_opp_drawn * 0.165) * 0.35) if h_yc_own > 0 else (h_fls * 0.165)
     a_yc_b = (a_yc_own * 0.65 + (a_opp_drawn * 0.175) * 0.35) if a_yc_own > 0 else (a_fls * 0.175)
     ref_yc_mult = (mult["ref_yc"] / 4.2) if mult.get("ref_yc") else mult["cards"]
     h_yc_b *= max(0.70, min(1.50, ref_yc_mult))
     a_yc_b *= max(0.70, min(1.50, ref_yc_mult))
 
-    h_ck_own = rate_pg(hc, ("corners", "ck"), h_mp, 0.0, 1.0, 12.0)
-    a_ck_own = rate_pg(ac, ("corners", "ck"), a_mp, 0.0, 1.0, 12.0)
+    h_ck_own_base = rate_pg(hc, ("corners", "ck"), h_mp, 0.0, 1.0, 12.0)
+    a_ck_own_base = rate_pg(ac, ("corners", "ck"), a_mp, 0.0, 1.0, 12.0)
+    h_ck_own = _shrink_hist(ha["h_ck"], ha["h_n"], h_ck_own_base, k=6.0)
+    a_ck_own = _shrink_hist(ha["a_ck"], ha["a_n"], a_ck_own_base, k=6.0)
     h_ck_conc = rate_pg(hvs, ("corners", "ck", "corners_conceded"), h_vs_mp, 0.0, 1.0, 12.0)
     a_ck_conc = rate_pg(avs, ("corners", "ck", "corners_conceded"), a_vs_mp, 0.0, 1.0, 12.0)
     h_ck = round(cross_volume(h_ck_own, a_ck_conc, 4.2 + max(0.0, h_sh - 11.0) * 0.18, 1.5, 10.5), 1)
@@ -1107,7 +1302,7 @@ def build_prediction(base: dict, home: str, away: str, t_cst: pd.DataFrame, t_vs
 
     return {
         "exp_h": exp_h, "exp_a": exp_a,
-        "p1": round(p1 / tot_p * 100, 1), "px": round(px / tot_p * 100, 1), "p2": round(p2 / tot_p * 100, 1),
+        "p1": round(p1 * 100, 1), "px": round(px * 100, 1), "p2": round(p2 * 100, 1),
         "o25": round(o25 * 100, 1), "btts": round(btts * 100, 1),
         "scores": [{"score": s, "prob": round(pr * 100, 1)} for s, pr in scores[:5]],
         "h_sh": h_sh, "a_sh": a_sh, "h_sot": h_sot, "a_sot": a_sot,
@@ -1137,6 +1332,7 @@ def cached_matchup_prediction(
     return build_prediction(
         base, home, away, _avail_t, _eff_vs, _p_cst,
         _ref_df, _hist_all, ref_name, min_ratio, only_xi, league, _tick,
+        hist_all=_hist_all,
     )
 
 def render_cmp_table(home: str, away: str, rows: list[tuple[str, float, float, float | None, int]]):
@@ -1165,6 +1361,18 @@ teams_df, teams_vs_df, players_df = load_tbl("teams_stats", tick), load_tbl("tea
 fix_df, hist_df = load_tbl("fixtures", tick), load_tbl("fixtures_history", tick)
 p_cst, t_cst, t_vs_cst = load_tbl("custom_players", tick), load_tbl("custom_teams", tick), load_tbl("custom_teams_vs", tick)
 ref_df = load_tbl("referees_stats", tick)
+
+avail_t = merge_api_and_csv_teams(teams_df, t_cst, tick)
+extra_l = sorted({
+    normalize_league_name(x)
+    for x in (avail_t["league"].dropna().unique() if not avail_t.empty else [])
+    if normalize_league_name(x) not in CORE_LEAGUES
+    and normalize_league_name(x) != "Altro"
+    and not NOISE_LEAGUE_RE.search(str(x))
+})
+leagues = CORE_LEAGUES + extra_l
+eff_vs = merge_api_and_csv_teams(teams_vs_df, t_vs_cst, tick)
+hist_all = pd.concat([d for d in (hist_df, fix_df) if not d.empty], ignore_index=True) if (not hist_df.empty or not fix_df.empty) else pd.DataFrame()
 
 with st.sidebar:
     st.header("Dati & Import")
@@ -1228,17 +1436,20 @@ with st.sidebar:
     if ref_f and st.button("Salva Arbitri", width="stretch"):
         save_dataframe(read_upload(ref_f.name, ref_f.getvalue()), "referees_stats"); bump_db(); st.rerun()
 
-avail_t = merge_api_and_csv_teams(teams_df, t_cst, tick)
-extra_l = sorted({
-    normalize_league_name(x)
-    for x in (avail_t["league"].dropna().unique() if not avail_t.empty else [])
-    if normalize_league_name(x) not in CORE_LEAGUES
-    and normalize_league_name(x) != "Altro"
-    and not NOISE_LEAGUE_RE.search(str(x))
-})
-leagues = CORE_LEAGUES + extra_l
-eff_vs = merge_api_and_csv_teams(teams_vs_df, t_vs_cst, tick)
-hist_all = pd.concat([d for d in (hist_df, fix_df) if not d.empty], ignore_index=True) if (not hist_df.empty or not fix_df.empty) else pd.DataFrame()
+    lg_diag_sb = st.session_state.get("t1_lg", leagues[0])
+    diag_sb = collect_diagnostics(lg_diag_sb, avail_t, eff_vs, fix_df, p_cst, ref_df, tick)
+    with st.expander(f"🩺 Qualità dati ({lg_diag_sb})", expanded=False):
+        st.caption(f"Squadre: {diag_sb['n_teams']} · vs: {diag_sb['n_vs']} · XI/giocatori: {diag_sb['n_players_teams']}")
+        if diag_sb["unmatched_fix"]:
+            st.caption("⚠️ Fixture non allineate: " + ", ".join(diag_sb["unmatched_fix"][:6]))
+        if diag_sb["miss_vs"]:
+            st.caption("⚠️ Senza vs: " + ", ".join(diag_sb["miss_vs"][:6]))
+        if diag_sb["low_mp"]:
+            st.caption("⚠️ <5 partite: " + ", ".join(diag_sb["low_mp"][:6]))
+        if diag_sb["zero_min"]:
+            st.caption(f"⚠️ Giocatori Min/90s=0: {diag_sb['zero_min']}")
+        if diag_sb["low_refs_cnt"]:
+            st.caption(f"⚠️ Arbitri <10 match: {diag_sb['low_refs_cnt']}")
 
 tab1, tab2, tab3, tab4 = st.tabs(["⚔️ Incrocio", "📊 Classifiche", "🏃 Giocatori", "⚖️ Arbitri"])
 
