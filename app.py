@@ -143,7 +143,8 @@ CLUB_GROUPS = {
     "monchengladbach": {"monchengladbach", "m gladbach", "m'gladbach", "borussia monchengladbach"},
     "koln": {"koln", "fc koln", "1 fc koln", "1. fc koln", "1. fc köln", "colonia", "cologne"},
     # Ligue 1 / UCL
-    "psg": {"psg", "paris saint germain", "paris saint-germain", "parigi sg"},
+    "psg": {"psg", "paris saint germain", "paris saint-germain", "paris saint-germain fc", "paris sg", "parigi sg"},
+    "paris_fc": {"paris fc", "paris football club", "parigi fc"},
     "lyon": {"lyon", "olympique lyonnais", "olympique lione", "olympique lyon", "ol", "lione"},
     "rennes": {"rennes", "stade rennais", "stade rennais fc", "srfc"},
     "angers": {"angers", "angers sco"},
@@ -200,6 +201,7 @@ CANONICAL_LABELS = {
     "angers": "Angers",
     "le_mans": "Le Mans",
     "psg": "PSG",
+    "paris_fc": "Paris FC",
     "porto": "Porto",
     "sporting_cp": "Sporting CP",
 }
@@ -295,6 +297,10 @@ def club_id(raw: str, league: str = "") -> str:
         return "man_city"
     if ("united" in s_clean or "utd" in s_clean) and ("man" in s_clean or "manchester" in s_clean):
         return "man_utd"
+    if "paris fc" in s or "paris football club" in s or re.fullmatch(r"paris(\s+fc)?", s_clean):
+        return "paris_fc"
+    if "saint germain" in s or "saint-germain" in s or s_clean in {"psg", "paris sg"}:
+        return "psg"
     if "lyonnais" in s or re.fullmatch(r"(olympique\s+)?lyon(nais)?", s_clean):
         return "lyon"
     if "rennais" in s or re.fullmatch(r"(stade\s+)?rennais", s_clean):
@@ -317,10 +323,16 @@ def canonical_team_display(raw: str, league: str = "") -> str:
 
 def teams_match(a: str, b: str, league: str = "") -> bool:
     ca, cb = club_id(a, league), club_id(b, league)
-    if ca and cb and ca == cb:
-        return True
+    if ca and cb:
+        return ca == cb
     na, nb = norm_search(a), norm_search(b)
-    return bool(na and nb and (na == nb or na in nb or nb in na))
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    if {"paris", "paris fc", "paris saint germain", "psg"} & {na, nb}:
+        return False
+    return (na in nb or nb in na) and min(len(na), len(nb)) >= 5
 
 def find_team_index(options: list[str], target: str, league: str = "") -> int:
     if not options:
@@ -334,7 +346,7 @@ def find_team_index(options: list[str], target: str, league: str = "") -> int:
 
     stop_toks = {
         "fc", "cf", "rcd", "real", "club", "de", "del", "la", "las", "los",
-        "balompie", "barcelona", "madrid", "olympique", "stade",
+        "balompie", "barcelona", "madrid", "olympique", "stade", "paris",
     }
     t_norm = re.sub(r"^\d+\.?\s+", "", norm_search(target))
     t_toks = {t for t in t_norm.split() if len(t) > 2 and t not in stop_toks}
@@ -1301,7 +1313,7 @@ with tab1:
         if pair:
             h_raw, a_raw = pair
             if not teams_match(h, h_raw, lg) or not teams_match(a, a_raw, lg):
-                st.warning(f"⚠️ Allineamento parziale con la fixture ({h_raw} vs {a_raw}): verifica che Lyon/Rennes siano presenti in Classifiche.")
+                st.warning(f"⚠️ Allineamento parziale con la fixture ({h_raw} vs {a_raw}): verifica che entrambe le squadre siano presenti in Classifiche.")
 
         if h == a:
             st.warning("Seleziona due squadre diverse per Casa e Trasferta.")
