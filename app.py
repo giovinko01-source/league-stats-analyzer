@@ -149,7 +149,11 @@ CLUB_GROUPS = {
     "rennes": {"rennes", "stade rennais", "stade rennais fc", "srfc"},
     "angers": {"angers", "angers sco"},
     "le_mans": {"le mans", "le mans fc"},
-    "marseille": {"marseille", "olympique de marseille", "marsiglia"},
+    "marseille": {"marseille", "olympique de marseille", "olympique marseille", "om", "marsiglia"},
+    "brest": {"brest", "stade brestois", "stade brestois 29", "sb29"},
+    "lille": {"lille", "losc", "losc lille"},
+    "nice": {"nice", "ogc nice", "nizza"},
+    "monaco": {"monaco", "as monaco"},
     "lens": {"lens", "lente", "rc lens"},
     "porto": {"porto", "fc porto"},
     "sporting_cp": {"sporting cp", "sporting lisbon"},
@@ -200,6 +204,11 @@ CANONICAL_LABELS = {
     "rennes": "Rennes",
     "angers": "Angers",
     "le_mans": "Le Mans",
+    "marseille": "Marseille",
+    "brest": "Brest",
+    "lille": "Lille",
+    "nice": "Nice",
+    "monaco": "Monaco",
     "psg": "PSG",
     "paris_fc": "Paris FC",
     "porto": "Porto",
@@ -305,6 +314,10 @@ def club_id(raw: str, league: str = "") -> str:
         return "lyon"
     if "rennais" in s or re.fullmatch(r"(stade\s+)?rennais", s_clean):
         return "rennes"
+    if "brestois" in s or re.fullmatch(r"(stade\s+)?brest(\s+29)?", s_clean):
+        return "brest"
+    if "marseille" in s or s_clean == "om":
+        return "marseille"
 
     for cid, variants in CLUB_GROUPS.items():
         norm_vars = {strip_acc(v.lower()).strip() for v in variants}
@@ -346,15 +359,15 @@ def find_team_index(options: list[str], target: str, league: str = "") -> int:
 
     stop_toks = {
         "fc", "cf", "rcd", "real", "club", "de", "del", "la", "las", "los",
-        "balompie", "barcelona", "madrid", "olympique", "stade", "paris",
+        "balompie", "barcelona", "madrid", "olympique", "stade", "paris", "29",
     }
     t_norm = re.sub(r"^\d+\.?\s+", "", norm_search(target))
-    t_toks = {t for t in t_norm.split() if len(t) > 2 and t not in stop_toks}
+    t_toks = {t for t in t_norm.split() if len(t) > 1 and t not in stop_toks}
 
     best_i, best_score = -1, 0.0
     for i, opt in enumerate(options):
         o_norm = norm_search(opt)
-        o_toks = {t for t in o_norm.split() if len(t) > 2 and t not in stop_toks}
+        o_toks = {t for t in o_norm.split() if len(t) > 1 and t not in stop_toks}
         if t_toks and o_toks:
             inter = len(t_toks & o_toks)
             if inter:
@@ -1271,21 +1284,29 @@ with tab1:
         fix_key = f"t1_fix_{lg}"
         hk, ak = f"t1_h_{lg}", f"t1_a_{lg}"
         prev_fix_key = f"t1_prev_fix_{lg}"
+        miss_key = f"t1_miss_fix_{lg}"
 
         def _sync_from_fixture():
             sel = st.session_state.get(fix_key)
             pair = fix_map.get(sel)
             if not pair:
+                st.session_state[miss_key] = []
                 return
             h_raw, a_raw = pair
             ih = find_team_index(t_list, h_raw, lg)
             ia = find_team_index(t_list, a_raw, lg)
+            missing = []
             if ih != -1:
                 st.session_state[hk] = t_list[ih]
+            else:
+                missing.append(h_raw)
             if ia != -1:
                 if ih != -1 and ia == ih and len(t_list) > 1:
                     ia = (ih + 1) % len(t_list)
                 st.session_state[ak] = t_list[ia]
+            else:
+                missing.append(a_raw)
+            st.session_state[miss_key] = missing
 
         ch = st.selectbox("Partita in programma", fix_opts, key=fix_key, on_change=_sync_from_fixture)
 
@@ -1294,6 +1315,7 @@ with tab1:
             _sync_from_fixture()
         elif ch == "Manuale":
             st.session_state[prev_fix_key] = "Manuale"
+            st.session_state[miss_key] = []
 
         if st.session_state.get(hk) not in t_list:
             st.session_state[hk] = t_list[0]
@@ -1312,7 +1334,10 @@ with tab1:
         pair = fix_map.get(ch)
         if pair:
             h_raw, a_raw = pair
-            if not teams_match(h, h_raw, lg) or not teams_match(a, a_raw, lg):
+            missing_teams = st.session_state.get(miss_key, [])
+            if missing_teams:
+                st.warning(f"⚠️ Squadra non trovata in Classifiche ({lg}): {', '.join(missing_teams)}. Fixture: {h_raw} vs {a_raw}.")
+            elif not teams_match(h, h_raw, lg) or not teams_match(a, a_raw, lg):
                 st.warning(f"⚠️ Allineamento parziale con la fixture ({h_raw} vs {a_raw}): verifica che entrambe le squadre siano presenti in Classifiche.")
 
         if h == a:
