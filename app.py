@@ -144,7 +144,10 @@ CLUB_GROUPS = {
     "koln": {"koln", "fc koln", "1 fc koln", "1. fc koln", "1. fc köln", "colonia", "cologne"},
     # Ligue 1 / UCL
     "psg": {"psg", "paris saint germain", "paris saint-germain", "parigi sg"},
-    "lyon": {"lyon", "olympique lyonnais", "lione"},
+    "lyon": {"lyon", "olympique lyonnais", "olympique lione", "olympique lyon", "ol", "lione"},
+    "rennes": {"rennes", "stade rennais", "stade rennais fc", "srfc"},
+    "angers": {"angers", "angers sco"},
+    "le_mans": {"le mans", "le mans fc"},
     "marseille": {"marseille", "olympique de marseille", "marsiglia"},
     "lens": {"lens", "lente", "rc lens"},
     "porto": {"porto", "fc porto"},
@@ -192,6 +195,10 @@ CANONICAL_LABELS = {
     "man_city": "Manchester City",
     "man_utd": "Manchester United",
     "lens": "Lens",
+    "lyon": "Lyon",
+    "rennes": "Rennes",
+    "angers": "Angers",
+    "le_mans": "Le Mans",
     "psg": "PSG",
     "porto": "Porto",
     "sporting_cp": "Sporting CP",
@@ -280,42 +287,44 @@ def club_id(raw: str, league: str = "") -> str:
     s_clean = re.sub(r"\b(fc|cf|sc|ac|as|ss|us|rc|cd|sd|ud|sv|ssc|afc|bfc|calcio|sporting)\b", " ", s)
     s_clean = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9'\s&]", " ", s_clean)).strip()
 
-    if normalize_league_name(league, "") != "Ligue 1":
-        if "internazionale" in s or re.fullmatch(r"(fc\s+)?inter(\s+milan|\s+milano)?", s_clean):
-            return "inter"
-        if re.fullmatch(r"(ac\s+)?milan(o)?", s_clean):
-            return "milan"
-        if "city" in s_clean and ("man" in s_clean or "manchester" in s_clean):
-            return "man_city"
-        if ("united" in s_clean or "utd" in s_clean) and ("man" in s_clean or "manchester" in s_clean):
-            return "man_utd"
+    if "internazionale" in s or re.fullmatch(r"(fc\s+)?inter(\s+milan|\s+milano)?", s_clean):
+        return "inter"
+    if re.fullmatch(r"(ac\s+)?milan(o)?", s_clean):
+        return "milan"
+    if "city" in s_clean and ("man" in s_clean or "manchester" in s_clean):
+        return "man_city"
+    if ("united" in s_clean or "utd" in s_clean) and ("man" in s_clean or "manchester" in s_clean):
+        return "man_utd"
+    if "lyonnais" in s or re.fullmatch(r"(olympique\s+)?lyon(nais)?", s_clean):
+        return "lyon"
+    if "rennais" in s or re.fullmatch(r"(stade\s+)?rennais", s_clean):
+        return "rennes"
 
-        for cid, variants in CLUB_GROUPS.items():
-            norm_vars = {strip_acc(v.lower()).strip() for v in variants}
-            if s in norm_vars or s_clean in norm_vars:
-                return cid
+    for cid, variants in CLUB_GROUPS.items():
+        norm_vars = {strip_acc(v.lower()).strip() for v in variants}
+        if s in norm_vars or s_clean in norm_vars:
+            return cid
 
     toks = set(s_clean.split())
     return " ".join(sorted(toks)) if toks else ""
 
 def canonical_team_display(raw: str, league: str = "") -> str:
     cleaned = clean_team_raw_name(raw, league)
-    if normalize_league_name(league, "") == "Ligue 1":
-        return cleaned
     cid = club_id(cleaned, league)
     if cid in CANONICAL_LABELS:
         return CANONICAL_LABELS[cid]
     return cleaned
 
 def teams_match(a: str, b: str, league: str = "") -> bool:
-    if normalize_league_name(league, "") == "Ligue 1":
-        return norm_search(a) == norm_search(b)
     ca, cb = club_id(a, league), club_id(b, league)
-    return bool(ca and cb and ca == cb)
+    if ca and cb and ca == cb:
+        return True
+    na, nb = norm_search(a), norm_search(b)
+    return bool(na and nb and (na == nb or na in nb or nb in na))
 
 def find_team_index(options: list[str], target: str, league: str = "") -> int:
     if not options:
-        return 0
+        return -1
     if target in options:
         return options.index(target)
 
@@ -325,7 +334,7 @@ def find_team_index(options: list[str], target: str, league: str = "") -> int:
 
     stop_toks = {
         "fc", "cf", "rcd", "real", "club", "de", "del", "la", "las", "los",
-        "balompie", "barcelona", "madrid",
+        "balompie", "barcelona", "madrid", "olympique", "stade",
     }
     t_norm = re.sub(r"^\d+\.?\s+", "", norm_search(target))
     t_toks = {t for t in t_norm.split() if len(t) > 2 and t not in stop_toks}
@@ -341,15 +350,13 @@ def find_team_index(options: list[str], target: str, league: str = "") -> int:
                 if score > best_score:
                     best_score, best_i = score, i
 
-    return best_i if best_i != -1 and best_score >= 0.6 else 0
+    return best_i if best_i != -1 and best_score >= 0.6 else -1
 
 def unique_league_teams(df: pd.DataFrame, league: str) -> list[str]:
     if df.empty or "team" not in df.columns:
         return []
     target_lg = normalize_league_name(league)
     sub = df[df["league"].apply(lambda x: normalize_league_name(x) == target_lg)]
-    if target_lg == "Ligue 1":
-        return sorted({str(t).strip() for t in sub["team"].dropna() if str(t).strip()})
     by_id: dict[str, str] = {}
     for raw_t in sub["team"].dropna().astype(str):
         t = raw_t.strip()
@@ -559,10 +566,7 @@ def dedupe_teams_df(df: pd.DataFrame) -> pd.DataFrame:
         return df
     w = norm_league(df)
     w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
-    w["_cid"] = [
-        norm_search(t) if lg == "Ligue 1" else (club_id(t, lg) or norm_search(t))
-        for t, lg in zip(w["team"].astype(str), w["_lg"])
-    ]
+    w["_cid"] = [club_id(t, lg) or norm_search(t) for t, lg in zip(w["team"].astype(str), w["_lg"])]
     w["_mp"] = clean_num(w["matches"]) if "matches" in w.columns else 0.0
     w["_src_rank"] = w["fonte"].map({"API + CSV": 3, "CSV": 2, "API": 1}).fillna(0) if "fonte" in w.columns else 0
     w = w.sort_values(["_mp", "_src_rank"], ascending=False).drop_duplicates(subset=["_cid", "_lg"], keep="first")
@@ -589,7 +593,7 @@ def merge_players_cached(df: pd.DataFrame, _tick: int = 0) -> pd.DataFrame:
         tname = str(rd.get(tc, "")).strip() if tc else ""
         lg = normalize_league_name(rd.get("league", "Altro"))
         rd["league"] = lg
-        tkey = norm_search(tname) if lg == "Ligue 1" else (club_id(tname, lg) or norm_search(tname))
+        tkey = club_id(tname, lg) or norm_search(tname)
         key = (lg, tkey, norm_search(pname))
         if key not in merged_map:
             merged_map[key] = dict(rd)
@@ -612,10 +616,7 @@ def merge_teams_cached(df: pd.DataFrame, _tick: int = 0) -> pd.DataFrame:
     w = norm_league(df)
     w = w.loc[:, ~w.columns.duplicated(keep="last")].copy()
     w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
-    w["_cid"] = [
-        norm_search(t) if lg == "Ligue 1" else (club_id(t, lg) or norm_search(t))
-        for t, lg in zip(w["team"].astype(str), w["_lg"])
-    ]
+    w["_cid"] = [club_id(t, lg) or norm_search(t) for t, lg in zip(w["team"].astype(str), w["_lg"])]
     num_cols = [
         c for c in [
             "matches", "W", "D", "L", "Pts", "GD", "gf", "ga", "xg", "xga",
@@ -662,10 +663,7 @@ def merge_api_and_csv_teams(api_df: pd.DataFrame, csv_df: pd.DataFrame, _tick: i
     def _index_df(df_x: pd.DataFrame) -> dict[tuple[str, str], dict]:
         w = df_x.copy()
         w["_lg"] = w["league"].astype(str).apply(normalize_league_name)
-        w["_cid"] = [
-            norm_search(t) if lg == "Ligue 1" else (club_id(t, lg) or norm_search(t))
-            for t, lg in zip(w["team"].astype(str), w["_lg"])
-        ]
+        w["_cid"] = [club_id(t, lg) or norm_search(t) for t, lg in zip(w["team"].astype(str), w["_lg"])]
         for col in num_cols:
             if col in w.columns:
                 w[col] = clean_num(w[col])
@@ -1270,10 +1268,12 @@ with tab1:
             h_raw, a_raw = pair
             ih = find_team_index(t_list, h_raw, lg)
             ia = find_team_index(t_list, a_raw, lg)
-            if ia == ih and len(t_list) > 1:
-                ia = (ih + 1) % len(t_list)
-            st.session_state[hk] = t_list[ih]
-            st.session_state[ak] = t_list[ia]
+            if ih != -1:
+                st.session_state[hk] = t_list[ih]
+            if ia != -1:
+                if ih != -1 and ia == ih and len(t_list) > 1:
+                    ia = (ih + 1) % len(t_list)
+                st.session_state[ak] = t_list[ia]
 
         ch = st.selectbox("Partita in programma", fix_opts, key=fix_key, on_change=_sync_from_fixture)
 
@@ -1301,7 +1301,7 @@ with tab1:
         if pair:
             h_raw, a_raw = pair
             if not teams_match(h, h_raw, lg) or not teams_match(a, a_raw, lg):
-                st.caption(f"⚠️ Allineamento parziale con la fixture ({h_raw} vs {a_raw}): verifica i nomi in Classifiche / CLUB_GROUPS.")
+                st.warning(f"⚠️ Allineamento parziale con la fixture ({h_raw} vs {a_raw}): verifica che Lyon/Rennes siano presenti in Classifiche.")
 
         if h == a:
             st.warning("Seleziona due squadre diverse per Casa e Trasferta.")
